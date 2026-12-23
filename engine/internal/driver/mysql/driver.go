@@ -12,15 +12,21 @@ import (
 	mysqldrv "github.com/go-sql-driver/mysql"
 
 	"github.com/tawon-app/tawon/engine/internal/driver"
+	"github.com/tawon-app/tawon/engine/internal/manifest"
 	"github.com/tawon-app/tawon/engine/internal/types"
 )
 
-// Driver implements driver.Driver for MySQL and MariaDB.
-type Driver struct{}
+// Driver implements driver.Driver for MySQL, MariaDB and the engines that speak its wire protocol.
+type Driver struct {
+	kind types.EngineKind
+}
 
-func New() *Driver { return &Driver{} }
+func New() *Driver { return NewForKind(types.EngineMySQL) }
 
-func (d *Driver) Kind() types.EngineKind { return types.EngineMySQL }
+// NewForKind returns the driver for a wire-compatible engine: TiDB, StarRocks or Dolt.
+func NewForKind(kind types.EngineKind) *Driver { return &Driver{kind: kind} }
+
+func (d *Driver) Kind() types.EngineKind { return d.kind }
 
 func (d *Driver) Open(ctx context.Context, cfg types.ConnectionConfig) (driver.Session, error) {
 	host := cfg.Host
@@ -28,8 +34,9 @@ func (d *Driver) Open(ctx context.Context, cfg types.ConnectionConfig) (driver.S
 		host = "127.0.0.1"
 	}
 	port := cfg.Port
+	spec, _ := manifest.Lookup(d.kind)
 	if port == 0 {
-		port = 3306
+		port = spec.DefaultPort
 	}
 	mc := mysqldrv.NewConfig()
 	mc.User = cfg.Username
@@ -42,6 +49,8 @@ func (d *Driver) Open(ctx context.Context, cfg types.ConnectionConfig) (driver.S
 	mc.ReadTimeout = 60 * time.Second
 	mc.WriteTimeout = 60 * time.Second
 	mc.MultiStatements = false
+	// StarRocks and Doris only prepare some statements, so send arguments inline.
+	mc.InterpolateParams = d.kind == types.EngineStarRocks
 	if cfg.TLS != nil && cfg.TLS.Enabled {
 		if cfg.TLS.SkipVerify {
 			mc.TLSConfig = "skip-verify"
@@ -60,11 +69,17 @@ func (d *Driver) Open(ctx context.Context, cfg types.ConnectionConfig) (driver.S
 		_ = db.Close()
 		return nil, fmt.Errorf("ping mysql: %w", err)
 	}
-	return &session{db: db, defaultDB: cfg.Database}, nil
+	label := "MySQL"
+	if d.kind != types.EngineMySQL {
+		label = spec.Label
+	}
+	return &session{db: db, kind: d.kind, label: label, defaultDB: cfg.Database}, nil
 }
 
 type session struct {
 	db        *sql.DB
+	kind      types.EngineKind
+	label     string
 	defaultDB string
 }
 
@@ -73,7 +88,7 @@ func (s *session) Ping(ctx context.Context) (string, error) {
 	if err := s.db.QueryRowContext(ctx, `SELECT VERSION()`).Scan(&version); err != nil {
 		return "", err
 	}
-	return "MySQL " + version, nil
+	return s.label + " " + version, nil
 }
 
 func (s *session) Close() error { return s.db.Close() }
@@ -430,7 +445,7 @@ SHOW GLOBAL STATUS WHERE Variable_name IN ('Threads_connected', 'Threads_running
 	}
 
 	return &types.ServerMonitorSnapshot{
-		Engine:        types.EngineMySQL,
+		Engine:        s.kind,
 		ServerVersion: ver,
 		Metrics:       metrics,
 		Processes:     procs,

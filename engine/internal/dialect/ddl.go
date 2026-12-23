@@ -10,9 +10,10 @@ import (
 // BuildExplainSQL wraps a query in the target engine's EXPLAIN syntax.
 func (p Profile) BuildExplainSQL(queryText string) string {
 	trimmed := strings.TrimSpace(strings.TrimSuffix(strings.TrimSpace(queryText), ";"))
-	switch p.Engine {
-	case types.EngineSQLite:
+	if p.Engine.Family() == types.EngineSQLite {
 		return "EXPLAIN QUERY PLAN " + trimmed
+	}
+	switch p.Engine {
 	case types.EnginePostgres:
 		return "EXPLAIN (FORMAT JSON) " + trimmed
 	case types.EngineMySQL:
@@ -133,7 +134,7 @@ func (p Profile) BuildTableDesignSQL(req types.TableDesignRequest) ([]string, er
 			if strings.TrimSpace(ch.IndexName) == "" {
 				return nil, fmt.Errorf("dropIndex requires indexName")
 			}
-			if p.Engine == types.EngineMySQL {
+			if p.Engine.Family() == types.EngineMySQL {
 				stmts = append(stmts, fmt.Sprintf("DROP INDEX %s ON %s;", p.QuoteIdent(ch.IndexName), target))
 			} else {
 				stmts = append(stmts, fmt.Sprintf("DROP INDEX IF EXISTS %s;", p.QuoteIdent(ch.IndexName)))
@@ -151,7 +152,7 @@ func mapColumnType(raw string, target types.EngineKind) string {
 		return "TEXT"
 	}
 	upper := strings.ToUpper(t)
-	switch target {
+	switch target.Family() {
 	case types.EngineMySQL:
 		if upper == "TEXT" || upper == "CHARACTER VARYING" {
 			return "TEXT"

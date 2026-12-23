@@ -102,9 +102,11 @@ Tawon is a pure-native macOS database IDE (macOS 26+, SwiftUI + AppKit/TextKit 2
 ## Upcoming Milestones (Database Management & Tooling)
 
 ### Phase 12 — Extended Database Engines (Native Go + Agent Drivers)
-- [ ] **Analytics & Distributed SQL**: DuckDB, CockroachDB, TiDB, StarRocks, Apache Doris, OceanBase, Trino / Presto, Snowflake, BigQuery, Databricks, Amazon Redshift
-- [ ] **Embedded, Edge & Versioned SQL**: Turso / libSQL, Cloudflare D1, RQLite, H2, Firebird, Dolt (branch, commit log & diff browser)
-- [ ] **Search, Vector, Time-Series & Graph**: Meilisearch, OpenSearch, Qdrant, Milvus, Weaviate, Neo4j (Cypher editor & graph canvas), Cassandra / ScyllaDB, CouchDB, InfluxDB, QuestDB, TDengine
+- [x] **SQL Engines, First Batch**: CockroachDB, TiDB, StarRocks / Apache Doris, Dolt, Amazon Redshift, QuestDB, Trino / Presto, Turso / libSQL, and Cloudflare D1
+- [x] **Document, Search, Vector & Time-Series (read-only)**: CouchDB (Mango), Meilisearch, Qdrant, and InfluxDB 2 (Flux)
+- [ ] **Analytics & Distributed SQL**: DuckDB, OceanBase, Snowflake, BigQuery, Databricks
+- [ ] **Embedded, Edge & Versioned SQL**: RQLite, H2, Firebird, Dolt branch, commit log & diff browser
+- [ ] **Search, Vector, Time-Series & Graph**: Milvus, Weaviate, Neo4j (Cypher editor & graph canvas), Cassandra / ScyllaDB, TDengine
 - [ ] **Enterprise & Legacy Engines**: SAP HANA, IBM DB2, Informix, Teradata, Vertica, Exasol, Dameng, KingbaseES, openGauss, HighGo, and Custom JDBC bridge agent
 
 ### Phase 13 — Middleware, Message Queues & Infrastructure Consoles

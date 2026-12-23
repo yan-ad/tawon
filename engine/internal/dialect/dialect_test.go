@@ -68,3 +68,40 @@ func TestBuildMutationSQL(t *testing.T) {
 		t.Errorf("got %q, want %q", sql, want)
 	}
 }
+
+func TestCompatibleEnginesFollowTheirFamily(t *testing.T) {
+	cases := []struct {
+		engine        types.EngineKind
+		page, explain string
+	}{
+		{types.EngineCockroachDB, `SELECT * FROM "s"."t" LIMIT 10 OFFSET 20`, "EXPLAIN SELECT 1"},
+		{types.EngineRedshift, `SELECT * FROM "s"."t" LIMIT 10 OFFSET 20`, "EXPLAIN SELECT 1"},
+		{types.EngineTiDB, "SELECT * FROM `d`.`t` LIMIT 10 OFFSET 20", "EXPLAIN SELECT 1"},
+		{types.EngineStarRocks, "SELECT * FROM `d`.`t` LIMIT 10 OFFSET 20", "EXPLAIN SELECT 1"},
+		{types.EngineTrino, `SELECT * FROM "s"."t" OFFSET 20 LIMIT 10`, "EXPLAIN SELECT 1"},
+		{types.EngineQuestDB, `SELECT * FROM "t" LIMIT 20, 30`, "EXPLAIN SELECT 1"},
+		{types.EngineLibSQL, `SELECT * FROM "t" LIMIT 10 OFFSET 20`, "EXPLAIN QUERY PLAN SELECT 1"},
+		{types.EngineD1, `SELECT * FROM "t" LIMIT 10 OFFSET 20`, "EXPLAIN QUERY PLAN SELECT 1"},
+	}
+	for _, tc := range cases {
+		p := For(tc.engine)
+		if got := p.BuildSelectTable("d", "s", "t", "", "", 10, 20); got != tc.page {
+			t.Errorf("%s page = %s, want %s", tc.engine, got, tc.page)
+		}
+		if got := p.BuildExplainSQL("SELECT 1;"); got != tc.explain {
+			t.Errorf("%s explain = %s, want %s", tc.engine, got, tc.explain)
+		}
+	}
+}
+
+func TestClassifyRiskForFlux(t *testing.T) {
+	for text, want := range map[string]RiskLevel{
+		`from(bucket: "a") |> range(start: -1h)`:         RiskRead,
+		`from(bucket: "a") |> to(bucket: "b")`:           RiskWrite,
+		`import "http" http.post(url: "https://x.test")`: RiskWrite,
+	} {
+		if got := ClassifyRiskFor(types.EngineInfluxDB, text); got != want {
+			t.Errorf("%s = %s, want %s", text, got, want)
+		}
+	}
+}

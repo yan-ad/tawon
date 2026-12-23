@@ -63,25 +63,25 @@ func (s *Service) ExecuteNamespaceDDL(ctx context.Context, req types.NamespaceDD
 	var ddl string
 	switch req.Action {
 	case "create_database":
-		if ac.cfg.Engine == types.EngineSQLite {
+		if ac.cfg.Engine.Family() == types.EngineSQLite {
 			return "", fmt.Errorf("SQLite databases are individual files; create a new SQLite connection instead")
 		}
 		ddl = fmt.Sprintf("CREATE DATABASE %s;", quoted)
 	case "drop_database":
-		if ac.cfg.Engine == types.EngineSQLite {
+		if ac.cfg.Engine.Family() == types.EngineSQLite {
 			return "", fmt.Errorf("SQLite does not support DROP DATABASE")
 		}
 		ddl = fmt.Sprintf("DROP DATABASE %s;", quoted)
 	case "create_schema":
-		if ac.cfg.Engine == types.EngineSQLite {
+		if ac.cfg.Engine.Family() == types.EngineSQLite {
 			return "", fmt.Errorf("SQLite does not support CREATE SCHEMA")
 		}
 		ddl = fmt.Sprintf("CREATE SCHEMA %s;", quoted)
 	case "drop_schema":
-		if ac.cfg.Engine == types.EngineSQLite {
+		if ac.cfg.Engine.Family() == types.EngineSQLite {
 			return "", fmt.Errorf("SQLite does not support DROP SCHEMA")
 		}
-		if ac.cfg.Engine == types.EnginePostgres {
+		if ac.cfg.Engine.Family() == types.EnginePostgres {
 			ddl = fmt.Sprintf("DROP SCHEMA %s CASCADE;", quoted)
 		} else {
 			ddl = fmt.Sprintf("DROP SCHEMA %s;", quoted)

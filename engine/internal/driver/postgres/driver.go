@@ -14,22 +14,36 @@ import (
 	_ "github.com/jackc/pgx/v5/stdlib"
 
 	"github.com/tawon-app/tawon/engine/internal/driver"
+	"github.com/tawon-app/tawon/engine/internal/manifest"
 	"github.com/tawon-app/tawon/engine/internal/types"
 )
 
-// Driver implements driver.Driver for PostgreSQL using jackc/pgx/v5.
-type Driver struct{}
+// Driver implements driver.Driver for PostgreSQL and the engines that speak its wire protocol, using jackc/pgx/v5.
+type Driver struct {
+	kind types.EngineKind
+}
 
-func New() *Driver { return &Driver{} }
+func New() *Driver { return NewForKind(types.EnginePostgres) }
 
-func (d *Driver) Kind() types.EngineKind { return types.EnginePostgres }
+// NewForKind returns the driver for a wire-compatible engine: CockroachDB, Redshift or QuestDB.
+func NewForKind(kind types.EngineKind) *Driver { return &Driver{kind: kind} }
+
+func (d *Driver) Kind() types.EngineKind { return d.kind }
 
 func (d *Driver) Open(ctx context.Context, cfg types.ConnectionConfig) (driver.Session, error) {
+	spec, _ := manifest.Lookup(d.kind)
 	defaultDB := cfg.Database
+	if defaultDB == "" {
+		defaultDB = spec.DefaultDB
+	}
 	if defaultDB == "" {
 		defaultDB = "postgres"
 	}
+	if cfg.Port == 0 {
+		cfg.Port = spec.DefaultPort
+	}
 	s := &session{
+		kind:      d.kind,
 		cfg:       cfg,
 		defaultDB: defaultDB,
 		pools:     make(map[string]*sql.DB),
@@ -41,6 +55,7 @@ func (d *Driver) Open(ctx context.Context, cfg types.ConnectionConfig) (driver.S
 }
 
 type session struct {
+	kind      types.EngineKind
 	cfg       types.ConnectionConfig
 	defaultDB string
 
@@ -168,6 +183,9 @@ func (s *session) Close() error {
 }
 
 func (s *session) ListDatabases(ctx context.Context) ([]types.DatabaseInfo, error) {
+	if s.kind != types.EnginePostgres {
+		return s.compatDatabases(ctx)
+	}
 	db, err := s.poolFor(ctx, s.defaultDB)
 	if err != nil {
 		return nil, err
@@ -231,6 +249,9 @@ func (s *session) ListTables(ctx context.Context, database, schema string) ([]ty
 	if err != nil {
 		return nil, err
 	}
+	if s.kind == types.EngineQuestDB {
+		return questTables(ctx, db)
+	}
 	if schema == "" {
 		schema = "public"
 	}
@@ -279,8 +300,14 @@ func (s *session) GetTableStructure(ctx context.Context, database, schema, table
 	if err != nil {
 		return nil, err
 	}
+	if s.kind == types.EngineQuestDB {
+		return questStructure(ctx, db, database, table)
+	}
 	if schema == "" {
 		schema = "public"
+	}
+	if s.kind == types.EngineRedshift {
+		return redshiftStructure(ctx, db, database, schema, table)
 	}
 
 	colRows, err := db.QueryContext(ctx, `
@@ -594,7 +621,7 @@ LIMIT 200`)
 	}
 
 	return &types.ServerMonitorSnapshot{
-		Engine:        types.EnginePostgres,
+		Engine:        s.kind,
 		ServerVersion: ver,
 		Metrics:       metrics,
 		Processes:     procs,

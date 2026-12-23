@@ -15,7 +15,34 @@ const (
 	EngineElasticsearch EngineKind = "elasticsearch"
 	EngineRedis         EngineKind = "redis"
 	EngineMongoDB       EngineKind = "mongodb"
+	EngineCockroachDB   EngineKind = "cockroachdb"
+	EngineRedshift      EngineKind = "redshift"
+	EngineQuestDB       EngineKind = "questdb"
+	EngineTiDB          EngineKind = "tidb"
+	EngineStarRocks     EngineKind = "starrocks"
+	EngineDolt          EngineKind = "dolt"
+	EngineTrino         EngineKind = "trino"
+	EngineLibSQL        EngineKind = "libsql"
+	EngineD1            EngineKind = "d1"
+	EngineMeilisearch   EngineKind = "meilisearch"
+	EngineQdrant        EngineKind = "qdrant"
+	EngineInfluxDB      EngineKind = "influxdb"
+	EngineCouchDB       EngineKind = "couchdb"
 )
+
+// Family returns the engine whose SQL dialect k follows, which is k itself for most engines.
+func (k EngineKind) Family() EngineKind {
+	switch k {
+	case EngineCockroachDB, EngineRedshift:
+		return EnginePostgres
+	case EngineTiDB, EngineStarRocks, EngineDolt:
+		return EngineMySQL
+	case EngineLibSQL, EngineD1:
+		return EngineSQLite
+	default:
+		return k
+	}
+}
 
 // EnvironmentTag classifies a connection's operational risk tier.
 type EnvironmentTag string
@@ -401,10 +428,10 @@ type ColumnDiffEntry struct {
 
 // TableDiffEntry describes differences for one table across source and target.
 type TableDiffEntry struct {
-	TableName      string            `json:"tableName"`
-	Change         string            `json:"change"` // "added" | "removed" | "modified" | "unchanged"
-	ColumnDiffs    []ColumnDiffEntry `json:"columnDiffs,omitempty"`
-	MigrationSQL   []string          `json:"migrationSql,omitempty"`
+	TableName    string            `json:"tableName"`
+	Change       string            `json:"change"` // "added" | "removed" | "modified" | "unchanged"
+	ColumnDiffs  []ColumnDiffEntry `json:"columnDiffs,omitempty"`
+	MigrationSQL []string          `json:"migrationSql,omitempty"`
 }
 
 // SchemaDiffResult summarizes all structural differences and target-dialect migration DDL.
@@ -475,15 +502,15 @@ type TableDesignResult struct {
 
 // CSVImportRequest imports a CSV file into an existing or newly created table.
 type CSVImportRequest struct {
-	ConnectionID   string            `json:"connectionId"`
-	Database       string            `json:"database,omitempty"`
-	Schema         string            `json:"schema,omitempty"`
-	Table          string            `json:"table"`
-	FilePath       string            `json:"filePath"`
-	HasHeader      bool              `json:"hasHeader"`
-	CreateTable    bool              `json:"createTable,omitempty"`
-	ColumnMapping  map[string]string `json:"columnMapping,omitempty"` // csv header -> table column
-	BatchSize      int               `json:"batchSize,omitempty"`
+	ConnectionID  string            `json:"connectionId"`
+	Database      string            `json:"database,omitempty"`
+	Schema        string            `json:"schema,omitempty"`
+	Table         string            `json:"table"`
+	FilePath      string            `json:"filePath"`
+	HasHeader     bool              `json:"hasHeader"`
+	CreateTable   bool              `json:"createTable,omitempty"`
+	ColumnMapping map[string]string `json:"columnMapping,omitempty"` // csv header -> table column
+	BatchSize     int               `json:"batchSize,omitempty"`
 }
 
 // CSVImportResult summarizes an import run.
@@ -525,7 +552,7 @@ type DataCompareRequest struct {
 // RowDiffEntry captures one row-level difference between source and target.
 type RowDiffEntry struct {
 	KeyDisplay     string            `json:"keyDisplay"`
-	Change         string            `json:"change"` // "onlyInSource" | "onlyInTarget" | "modified"
+	Change         string            `json:"change"`                   // "onlyInSource" | "onlyInTarget" | "modified"
 	ChangedColumns map[string]string `json:"changedColumns,omitempty"` // col -> "target -> source"
 }
 
@@ -647,11 +674,11 @@ type MockDataRequest struct {
 
 // MockDataResult summarizes generated mock rows or dry-run SQL statements.
 type MockDataResult struct {
-	Table           string   `json:"table"`
-	InsertedRows    int64    `json:"insertedRows"`
-	PreviewSQL      []string `json:"previewSql,omitempty"`
-	DurationMs      int64    `json:"durationMs"`
-	ReferencedFKs   int      `json:"referencedFks"`
+	Table         string   `json:"table"`
+	InsertedRows  int64    `json:"insertedRows"`
+	PreviewSQL    []string `json:"previewSql,omitempty"`
+	DurationMs    int64    `json:"durationMs"`
+	ReferencedFKs int      `json:"referencedFks"`
 }
 
 // VisualQueryColumn selects one column (optionally aggregated/aliased) in the Visual Query Builder.
@@ -1003,8 +1030,8 @@ type ExternalImportResult struct {
 
 // VaultImportResult summarizes items restored from an encrypted .tawonvault bundle.
 type VaultImportResult struct {
-	ConnectionsImported int `json:"connectionsImported"`
-	SnippetsImported    int `json:"snippetsImported"`
+	ConnectionsImported int  `json:"connectionsImported"`
+	SnippetsImported    int  `json:"snippetsImported"`
 	SettingsRestored    bool `json:"settingsRestored"`
 }
 
@@ -1094,6 +1121,3 @@ type SQLFolderBatchResult struct {
 	DurationMs      int64                 `json:"durationMs"`
 	Files           []SQLFolderFileResult `json:"files"`
 }
-
-
-

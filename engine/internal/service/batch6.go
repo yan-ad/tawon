@@ -53,11 +53,11 @@ func (s *Service) BenchmarkQuery(ctx context.Context, req types.BenchmarkRequest
 	if primarySQL == "" {
 		return nil, fmt.Errorf("primary SQL query is required")
 	}
-	if dialect.ClassifyRisk(primarySQL) != dialect.RiskRead {
+	if dialect.ClassifyRiskFor(ac.cfg.Engine, primarySQL) != dialect.RiskRead {
 		return nil, fmt.Errorf("%w: query benchmark only allows read-only SELECT/EXPLAIN/SHOW statements", ErrGuardBlocked)
 	}
 	compareSQL := strings.TrimSpace(req.CompareSQL)
-	if compareSQL != "" && dialect.ClassifyRisk(compareSQL) != dialect.RiskRead {
+	if compareSQL != "" && dialect.ClassifyRiskFor(ac.cfg.Engine, compareSQL) != dialect.RiskRead {
 		return nil, fmt.Errorf("%w: comparison query must also be a read-only statement", ErrGuardBlocked)
 	}
 

@@ -83,8 +83,21 @@ func (s *Service) ParseConnectionURI(rawURI string) (*types.ConnectionConfig, er
 		engine = types.EngineElasticsearch
 		enableTLS = true
 		keepURI = true
+	case "cockroachdb", "redshift", "questdb", "tidb", "starrocks", "dolt", "trino", "meilisearch", "qdrant", "influxdb", "couchdb":
+		engine = types.EngineKind(scheme)
+	case "doris":
+		engine = types.EngineStarRocks
+	case "presto":
+		engine = types.EngineTrino
+	case "libsql":
+		engine = types.EngineLibSQL
+		enableTLS = u.Query().Get("tls") != "0"
 	default:
 		return nil, fmt.Errorf("unsupported URI scheme %q", u.Scheme)
+	}
+	if hosted, ok := hostedEngine(u.Hostname()); ok {
+		engine = hosted
+		keepURI = false
 	}
 
 	spec, _ := manifest.Lookup(engine)
@@ -93,6 +106,9 @@ func (s *Service) ParseConnectionURI(rawURI string) (*types.ConnectionConfig, er
 		host = "127.0.0.1"
 	}
 	port := spec.DefaultPort
+	if enableTLS && (scheme == "libsql" || scheme == "https" && !keepURI) {
+		port = 443
+	}
 	if ps := u.Port(); ps != "" {
 		if parsed, err := strconv.Atoi(ps); err == nil {
 			port = parsed
@@ -103,6 +119,9 @@ func (s *Service) ParseConnectionURI(rawURI string) (*types.ConnectionConfig, er
 	if u.User != nil {
 		username = u.User.Username()
 		password, _ = u.User.Password()
+	}
+	if token := u.Query().Get("authToken"); token != "" && engine == types.EngineLibSQL {
+		password = token
 	}
 	dbName := strings.TrimPrefix(u.Path, "/")
 	q := u.Query()
@@ -141,6 +160,25 @@ func (s *Service) ParseConnectionURI(rawURI string) (*types.ConnectionConfig, er
 		cfg.TLS = &types.TLSConfig{Enabled: true, Mode: "require"}
 	}
 	return cfg, nil
+}
+
+// hostedEngine recognizes cloud services that share a URI scheme with another engine.
+func hostedEngine(host string) (types.EngineKind, bool) {
+	host = strings.ToLower(host)
+	for suffix, engine := range map[string]types.EngineKind{
+		".cockroachlabs.cloud":    types.EngineCockroachDB,
+		".redshift.amazonaws.com": types.EngineRedshift,
+		".tidbcloud.com":          types.EngineTiDB,
+		".turso.io":               types.EngineLibSQL,
+		".cloud.qdrant.io":        types.EngineQdrant,
+		".meilisearch.io":         types.EngineMeilisearch,
+		".influxdata.com":         types.EngineInfluxDB,
+	} {
+		if strings.HasSuffix(host, suffix) {
+			return engine, true
+		}
+	}
+	return "", false
 }
 
 // MARK: - Pro SQL Formatter & Static SQL Linter

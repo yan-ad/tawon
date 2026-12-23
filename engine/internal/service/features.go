@@ -163,7 +163,7 @@ func parseExplainResult(engine types.EngineKind, res *types.QueryResult) ([]type
 	}
 	rawText := strings.Join(rawLines, "\n")
 
-	switch engine {
+	switch engine.Family() {
 	case types.EnginePostgres:
 		if len(res.Rows) > 0 && len(res.Rows[0]) > 0 {
 			var plans []struct {

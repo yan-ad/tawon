@@ -3,6 +3,7 @@ package dialect
 import (
 	"encoding/hex"
 	"fmt"
+	"regexp"
 	"sort"
 	"strings"
 
@@ -28,16 +29,16 @@ type StatementSpan struct {
 
 // Profile encapsulates engine-specific SQL quoting, pagination, and DML rules.
 type Profile struct {
-	Engine       types.EngineKind
-	QuoteOpen    string
-	QuoteClose   string
-	SupportsLimitOffset bool
+	Engine               types.EngineKind
+	QuoteOpen            string
+	QuoteClose           string
+	SupportsLimitOffset  bool
 	UsesTopOrOffsetFetch bool
 }
 
 // For returns the SQL dialect profile for an engine.
 func For(engine types.EngineKind) Profile {
-	switch engine {
+	switch engine.Family() {
 	case types.EngineMySQL:
 		return Profile{
 			Engine:              engine,
@@ -84,7 +85,7 @@ func (p Profile) QuoteIdent(ident string) string {
 // QualifyTable builds a qualified table reference (e.g. "public"."users").
 func (p Profile) QualifyTable(database, schema, table string) string {
 	parts := make([]string, 0, 3)
-	switch p.Engine {
+	switch p.Engine.Family() {
 	case types.EngineMySQL, types.EngineClickHouse:
 		if database != "" {
 			parts = append(parts, p.QuoteIdent(database))
@@ -98,7 +99,7 @@ func (p Profile) QualifyTable(database, schema, table string) string {
 		} else if database != "" {
 			parts = append(parts, p.QuoteIdent("dbo"))
 		}
-	case types.EnginePostgres:
+	case types.EnginePostgres, types.EngineTrino:
 		if schema != "" {
 			parts = append(parts, p.QuoteIdent(schema))
 		}
@@ -137,7 +138,14 @@ func (p Profile) BuildSelectTable(database, schema, table, whereClause, orderBy 
 		b.WriteString(" ORDER BY ")
 		b.WriteString(ord)
 	}
-	fmt.Fprintf(&b, " LIMIT %d OFFSET %d", limit, offset)
+	switch p.Engine {
+	case types.EngineTrino: // the grammar puts OFFSET first
+		fmt.Fprintf(&b, " OFFSET %d LIMIT %d", offset, limit)
+	case types.EngineQuestDB: // LIMIT takes a row range
+		fmt.Fprintf(&b, " LIMIT %d, %d", offset, offset+limit)
+	default:
+		fmt.Fprintf(&b, " LIMIT %d OFFSET %d", limit, offset)
+	}
 	return b.String()
 }
 
@@ -161,7 +169,7 @@ func (p Profile) FormatLiteral(v any) string {
 	case int, int8, int16, int32, int64, uint, uint8, uint16, uint32, uint64, float32, float64:
 		return fmt.Sprintf("%v", val)
 	case []byte:
-		if p.Engine == types.EnginePostgres {
+		if p.Engine.Family() == types.EnginePostgres {
 			return fmt.Sprintf(`'\x%s'::bytea`, hex.EncodeToString(val))
 		}
 		return fmt.Sprintf("X'%s'", hex.EncodeToString(val))
@@ -406,6 +414,24 @@ func stripLeadingComments(s string) string {
 			continue
 		}
 		return s
+	}
+}
+
+// fluxWrites matches the Flux functions that store or send data somewhere.
+var fluxWrites = regexp.MustCompile(`(?i)\b(to|wideTo|post)\s*\(`)
+
+// ClassifyRiskFor categorizes a statement written in the engine's own query language.
+func ClassifyRiskFor(engine types.EngineKind, text string) RiskLevel {
+	switch engine {
+	case types.EngineCouchDB, types.EngineMeilisearch, types.EngineQdrant:
+		return RiskRead // these drivers only send searches
+	case types.EngineInfluxDB:
+		if fluxWrites.MatchString(text) {
+			return RiskWrite
+		}
+		return RiskRead
+	default:
+		return ClassifyRisk(text)
 	}
 }
 

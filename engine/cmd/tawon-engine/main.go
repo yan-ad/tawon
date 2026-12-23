@@ -11,15 +11,7 @@ import (
 	"syscall"
 
 	"github.com/tawon-app/tawon/engine/internal/driver"
-	"github.com/tawon-app/tawon/engine/internal/driver/clickhouse"
-	"github.com/tawon-app/tawon/engine/internal/driver/elasticsearch"
-	"github.com/tawon-app/tawon/engine/internal/driver/mongodb"
-	"github.com/tawon-app/tawon/engine/internal/driver/mysql"
-	"github.com/tawon-app/tawon/engine/internal/driver/oracle"
-	"github.com/tawon-app/tawon/engine/internal/driver/postgres"
-	"github.com/tawon-app/tawon/engine/internal/driver/redis"
-	"github.com/tawon-app/tawon/engine/internal/driver/sqlite"
-	"github.com/tawon-app/tawon/engine/internal/driver/sqlserver"
+	"github.com/tawon-app/tawon/engine/internal/driver/builtin"
 	"github.com/tawon-app/tawon/engine/internal/rpc"
 	"github.com/tawon-app/tawon/engine/internal/service"
 	"github.com/tawon-app/tawon/engine/internal/store"
@@ -50,15 +42,7 @@ func run(socketPath, dataDir, token string, stdioMode bool, logger *slog.Logger)
 	defer st.Close()
 
 	reg := driver.NewRegistry()
-	reg.Register(sqlite.New())
-	reg.Register(postgres.New())
-	reg.Register(mysql.New())
-	reg.Register(sqlserver.New())
-	reg.Register(clickhouse.New())
-	reg.Register(oracle.New())
-	reg.Register(elasticsearch.New())
-	reg.Register(redis.New())
-	reg.Register(mongodb.New())
+	builtin.RegisterAll(reg)
 
 	svc := service.New(reg, st, logger)
 	defer svc.Close()

@@ -44,6 +44,12 @@ func TestParseConnectionURIs(t *testing.T) {
 		{"rediss://:tok@cache.prod:6380/0", types.EngineRedis, "cache.prod", 6380, true},
 		{"mongodb+srv://user:pw@cluster0.example.net/orders", types.EngineMongoDB, "cluster0.example.net", 27017, true},
 		{"https://elastic:pw@search.prod:9243", types.EngineElasticsearch, "search.prod", 9243, true},
+		{"cockroachdb://root@crdb.local:26257/defaultdb", types.EngineCockroachDB, "crdb.local", 26257, false},
+		{"postgresql://u:p@free.aws.cockroachlabs.cloud:26257/defaultdb?sslmode=verify-full", types.EngineCockroachDB, "free.aws.cockroachlabs.cloud", 26257, true},
+		{"libsql://shop-me.turso.io?authToken=tok", types.EngineLibSQL, "shop-me.turso.io", 443, true},
+		{"libsql://127.0.0.1:8080?tls=0", types.EngineLibSQL, "127.0.0.1", 8080, false},
+		{"https://abc.eu.cloud.qdrant.io:6333", types.EngineQdrant, "abc.eu.cloud.qdrant.io", 6333, true},
+		{"presto://etl@coordinator/hive", types.EngineTrino, "coordinator", 8080, false},
 		{"sqlite:///tmp/local.sqlite", types.EngineSQLite, "", 0, false},
 	}
 

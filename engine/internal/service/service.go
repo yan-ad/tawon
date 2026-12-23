@@ -366,7 +366,7 @@ func (s *Service) ExecuteQuery(ctx context.Context, req types.QueryRequest) (*ty
 		return nil, err
 	}
 
-	risk := dialect.ClassifyRisk(req.SQL)
+	risk := dialect.ClassifyRiskFor(ac.cfg.Engine, req.SQL)
 	if ac.cfg.ReadOnly && risk != dialect.RiskRead {
 		s.recordAudit(ac.cfg, string(risk), req.Database, req.SQL, 0, 0, "blocked", "read-only connection")
 		return nil, fmt.Errorf("%w: connection %q is read-only (statement classified as %s)", ErrGuardBlocked, ac.cfg.Name, risk)
@@ -479,6 +479,12 @@ func (s *Service) FetchTableData(ctx context.Context, req types.TableDataRequest
 		}
 		queryText = fmt.Sprintf(`{"collection":%q,"action":"find","filter":%s,"limit":%d,"skip":%d}`, req.Table, filter, max(req.Limit, 200), max(req.Offset, 0))
 	default:
+		if native, ok := ac.session.(driver.TableQuerySession); ok {
+			if queryText, err = native.BuildTableQuery(req); err != nil {
+				return nil, err
+			}
+			break
+		}
 		prof := dialect.For(ac.cfg.Engine)
 		queryText = prof.BuildSelectTable(req.Database, req.Schema, req.Table, req.WhereClause, req.OrderBy, req.Limit, req.Offset)
 	}
@@ -506,14 +512,17 @@ func (s *Service) FetchTableData(ctx context.Context, req types.TableDataRequest
 					pkSet[col.Name] = true
 				}
 			}
+			found := 0
 			for i := range res.Columns {
 				if pkSet[res.Columns[i].Name] {
 					res.Columns[i].PrimaryKey = true
+					found++
 				}
 				res.Columns[i].Table = req.Table
 				res.Columns[i].Schema = req.Schema
 			}
-			if len(pkCols) > 0 {
+			// CockroachDB hides generated keys from SELECT *, and rows without their key cannot be edited.
+			if len(pkCols) > 0 && found == len(pkCols) {
 				res.Editable = true
 				res.EditTarget = &types.EditTarget{
 					Database:          req.Database,

@@ -180,7 +180,9 @@ func (s *Service) RenameTable(ctx context.Context, req types.RenameTableRequest)
 			fullOld = req.Schema + "." + oldName
 		}
 		renameSQL = fmt.Sprintf("EXEC sp_rename %s, %s;", prof.FormatLiteral(fullOld), prof.FormatLiteral(newName))
-	case types.EngineMySQL:
+	case types.EngineStarRocks:
+		renameSQL = fmt.Sprintf("ALTER TABLE %s RENAME %s;", oldQual, prof.QuoteIdent(newName))
+	case types.EngineMySQL, types.EngineTiDB, types.EngineDolt:
 		newQual := prof.QualifyTable(req.Database, req.Schema, newName)
 		renameSQL = fmt.Sprintf("RENAME TABLE %s TO %s;", oldQual, newQual)
 	default:

@@ -69,6 +69,12 @@ type MongoSession interface {
 	AggregateDocuments(ctx context.Context, database, collection, pipelineJSON string, limit int64) ([]types.MongoDocument, error)
 }
 
+// TableQuerySession is an optional interface for engines whose table browser cannot use SQL.
+// The returned text is run through Session.Query, so it also shows up in the query history.
+type TableQuerySession interface {
+	BuildTableQuery(req types.TableDataRequest) (string, error)
+}
+
 // Driver opens Sessions for a specific EngineKind.
 type Driver interface {
 	Kind() types.EngineKind

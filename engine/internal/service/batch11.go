@@ -390,6 +390,32 @@ func parseNavicatNCX(raw string) ([]types.ConnectionConfig, []string, error) {
 func mapExternalEngineKind(raw string) types.EngineKind {
 	s := strings.ToLower(strings.TrimSpace(raw))
 	switch {
+	case strings.Contains(s, "cockroach"):
+		return types.EngineCockroachDB
+	case strings.Contains(s, "redshift"):
+		return types.EngineRedshift
+	case strings.Contains(s, "questdb"):
+		return types.EngineQuestDB
+	case strings.Contains(s, "tidb"):
+		return types.EngineTiDB
+	case strings.Contains(s, "starrocks") || strings.Contains(s, "doris"):
+		return types.EngineStarRocks
+	case strings.Contains(s, "dolt"):
+		return types.EngineDolt
+	case strings.Contains(s, "trino") || strings.Contains(s, "presto"):
+		return types.EngineTrino
+	case strings.Contains(s, "libsql") || strings.Contains(s, "turso"):
+		return types.EngineLibSQL
+	case strings.Contains(s, "cloudflare") || s == "d1":
+		return types.EngineD1
+	case strings.Contains(s, "meilisearch"):
+		return types.EngineMeilisearch
+	case strings.Contains(s, "qdrant"):
+		return types.EngineQdrant
+	case strings.Contains(s, "influx"):
+		return types.EngineInfluxDB
+	case strings.Contains(s, "couchdb"):
+		return types.EngineCouchDB
 	case strings.Contains(s, "postgres") || s == "pgsql" || s == "pg":
 		return types.EnginePostgres
 	case strings.Contains(s, "mysql") || strings.Contains(s, "mariadb"):

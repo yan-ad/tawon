@@ -12,7 +12,7 @@ import (
 // BuildTruncateTableSQL returns a dialect-safe statement to delete all rows from a table.
 func (p Profile) BuildTruncateTableSQL(database, schema, table string) string {
 	target := p.QualifyTable(database, schema, table)
-	if p.Engine == types.EngineSQLite {
+	if p.Engine.Family() == types.EngineSQLite {
 		return fmt.Sprintf("DELETE FROM %s;", target)
 	}
 	return fmt.Sprintf("TRUNCATE TABLE %s;", target)
