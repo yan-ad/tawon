@@ -36,6 +36,7 @@ public struct ConnectionEditorSheet: View {
     @LocalState private var quickURIError: String?
     @LocalState private var testResult: ConnectionTestResult?
     @LocalState private var isTesting: Bool = false
+    @LocalState private var isApplyingURI = false
 
     public init(state: AppState, existing: ConnectionConfig?) {
         self.state = state
@@ -78,17 +79,27 @@ public struct ConnectionEditorSheet: View {
                     .font(.title3.weight(.semibold))
                 Spacer()
                 Picker("Engine", selection: $engine) {
-                    ForEach(EngineKind.allCases) { kind in
-                        Label(labelFor(kind), systemImage: kind.symbolName).tag(kind)
+                    ForEach(Self.engineGroups, id: \.title) { group in
+                        Section(group.title) {
+                            ForEach(group.kinds) { kind in
+                                Label(labelFor(kind), systemImage: kind.symbolName).tag(kind)
+                            }
+                        }
                     }
                 }
                 .labelsHidden()
                 .frame(width: 190)
-                .onChange(of: engine) { _, newEngine in
+                .onChange(of: engine) { oldEngine, newEngine in
+                    // Quick import sets the engine together with its own values.
+                    guard !isApplyingURI else {
+                        isApplyingURI = false
+                        return
+                    }
                     if let spec = state.engineSpec(for: newEngine) {
+                        let old = state.engineSpec(for: oldEngine)
                         port = spec.defaultPort > 0 ? "\(spec.defaultPort)" : ""
-                        if username.isEmpty { username = spec.defaultUser ?? "" }
-                        if database.isEmpty { database = spec.defaultDatabase ?? "" }
+                        if username.isEmpty || username == old?.defaultUser { username = spec.defaultUser ?? "" }
+                        if database.isEmpty || database == old?.defaultDatabase { database = spec.defaultDatabase ?? "" }
                     }
                 }
             }
@@ -99,7 +110,7 @@ public struct ConnectionEditorSheet: View {
             Form {
                 Section("Quick Import from Connection URI") {
                     HStack(spacing: 8) {
-                        TextField("Paste postgres://, mysql://, mongodb+srv://, rediss://, sqlite://…", text: $quickURI)
+                        TextField("Paste postgres://, mysql://, mongodb+srv://, libsql://, trino://…", text: $quickURI)
                             .font(.system(size: 11.5, design: .monospaced))
                         Button("Parse") {
                             Task { await applyQuickURI() }
@@ -143,19 +154,23 @@ public struct ConnectionEditorSheet: View {
                     }
                 } else {
                     Section("Server") {
-                        HStack {
-                            TextField("Host", text: $host)
-                            TextField("Port", text: $port)
-                                .frame(width: 90)
+                        if engine != .d1 {
+                            HStack {
+                                TextField("Host", text: $host)
+                                TextField("Port", text: $port)
+                                    .frame(width: 90)
+                            }
                         }
-                        TextField(engine == .oracle ? "Service Name (e.g. XEPDB1)" : "Database", text: $database)
-                        TextField("Username", text: $username)
-                        SecureField("Password (stored in macOS Keychain)", text: $password)
-                        if engine == .postgres || engine == .mongodb || engine == .oracle || engine == .elasticsearch {
+                        if let label = databaseLabel { TextField(label, text: $database) }
+                        if let label = usernameLabel { TextField(label, text: $username) }
+                        SecureField("\(secretLabel) (stored in macOS Keychain)", text: $password)
+                        if acceptsURI {
                             TextField("Connection URI (optional override)", text: $uri)
                         }
                     }
+                }
 
+                if engine != .sqlite && engine != .d1 {
                     Section("Security & Tunneling") {
                         Toggle("Enable TLS / SSL", isOn: $tlsEnabled)
                         if tlsEnabled {
@@ -257,6 +272,49 @@ public struct ConnectionEditorSheet: View {
         }
     }
 
+    private static let engineGroups: [(title: String, kinds: [EngineKind])] = [
+        ("Relational", [.postgres, .mysql, .sqlite, .sqlserver, .oracle, .cockroachdb, .tidb, .dolt, .libsql, .d1]),
+        ("Analytics & Time Series", [.clickhouse, .redshift, .starrocks, .trino, .questdb, .influxdb]),
+        ("Document, Search & Key-Value", [.mongodb, .couchdb, .redis, .elasticsearch, .meilisearch, .qdrant]),
+    ]
+
+    /// A URI left over from another engine must not be sent, or it would receive this one's credentials.
+    private var acceptsURI: Bool {
+        switch engine {
+        case .postgres, .mongodb, .oracle: return true
+        default: return engine.usesHTTP && engine != .d1
+        }
+    }
+
+    private var databaseLabel: String? {
+        switch engine {
+        case .oracle: return "Service Name (e.g. XEPDB1)"
+        case .d1: return "Database ID (UUID)"
+        case .trino: return "Default Catalog (optional)"
+        case .influxdb: return "Default Bucket (optional)"
+        case .libsql, .meilisearch, .qdrant: return nil
+        default: return "Database"
+        }
+    }
+
+    private var usernameLabel: String? {
+        switch engine {
+        case .d1: return "Cloudflare Account ID"
+        case .influxdb: return "Organization"
+        case .libsql, .meilisearch, .qdrant: return nil
+        default: return "Username"
+        }
+    }
+
+    private var secretLabel: String {
+        switch engine {
+        case .libsql: return "Auth Token"
+        case .d1, .influxdb: return "API Token"
+        case .meilisearch, .qdrant: return "API Key"
+        default: return "Password"
+        }
+    }
+
     private func labelFor(_ kind: EngineKind) -> String {
         state.engineSpec(for: kind)?.label ?? kind.rawValue.capitalized
     }
@@ -273,11 +331,11 @@ public struct ConnectionEditorSheet: View {
             username: username.isEmpty ? nil : username,
             password: password.isEmpty ? nil : password,
             filePath: engine == .sqlite ? filePath : nil,
-            uri: uri.isEmpty ? nil : uri,
+            uri: uri.isEmpty || !acceptsURI ? nil : uri,
             folder: folder.trimmingCharacters(in: .whitespaces).isEmpty ? nil : folder.trimmingCharacters(in: .whitespaces),
             environment: environment,
             readOnly: readOnly,
-            ssh: sshEnabled ? SSHConfig(
+            ssh: sshEnabled && engine != .d1 ? SSHConfig(
                 enabled: true,
                 host: sshHost,
                 port: Int(sshPort) ?? 22,
@@ -289,7 +347,7 @@ public struct ConnectionEditorSheet: View {
                 jumpPort: Int(sshJumpPort),
                 jumpUsername: sshJumpUser.trimmingCharacters(in: .whitespaces).isEmpty ? nil : sshJumpUser.trimmingCharacters(in: .whitespaces)
             ) : nil,
-            tls: tlsEnabled ? TLSConfig(enabled: true, mode: "require", skipVerify: tlsSkipVerify) : nil
+            tls: tlsEnabled && engine != .d1 ? TLSConfig(enabled: true, mode: "require", skipVerify: tlsSkipVerify) : nil
         )
     }
 
@@ -297,6 +355,7 @@ public struct ConnectionEditorSheet: View {
         quickURIError = nil
         do {
             let parsed = try await state.parseConnectionURI(quickURI)
+            isApplyingURI = parsed.engine != engine
             engine = parsed.engine
             if name.isEmpty { name = parsed.name }
             host = parsed.host ?? "127.0.0.1"

@@ -10,6 +10,19 @@ public enum EngineKind: String, Codable, Sendable, CaseIterable, Identifiable {
     case elasticsearch
     case redis
     case mongodb
+    case cockroachdb
+    case redshift
+    case questdb
+    case tidb
+    case starrocks
+    case dolt
+    case trino
+    case libsql
+    case d1
+    case meilisearch
+    case qdrant
+    case influxdb
+    case couchdb
 
     public var id: String { rawValue }
 
@@ -24,6 +37,46 @@ public enum EngineKind: String, Codable, Sendable, CaseIterable, Identifiable {
         case .elasticsearch: return "magnifyingglass.circle.fill"
         case .redis: return "memorychip.fill"
         case .mongodb: return "leaf.fill"
+        case .cockroachdb, .tidb: return "circle.hexagongrid.fill"
+        case .redshift, .starrocks, .trino: return "chart.bar.fill"
+        case .questdb, .influxdb: return "waveform.path.ecg"
+        case .dolt: return "arrow.triangle.branch"
+        case .libsql: return "doc.text.fill"
+        case .d1: return "cloud.fill"
+        case .meilisearch: return "magnifyingglass.circle.fill"
+        case .qdrant: return "point.3.connected.trianglepath.dotted"
+        case .couchdb: return "doc.on.doc.fill"
+        }
+    }
+
+    public var usesSQL: Bool {
+        switch self {
+        case .redis, .mongodb, .elasticsearch, .couchdb, .meilisearch, .qdrant, .influxdb: return false
+        default: return true
+        }
+    }
+
+    /// A first query for `table` in the language of the new non-SQL engines, or nil to use SELECT.
+    public func starterQuery(database: String, table: String) -> String? {
+        func quoted(_ text: String) -> String {
+            let escaped = text.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "\"", with: "\\\"")
+            return "\"\(escaped)\""
+        }
+        switch self {
+        case .couchdb: return "{\"selector\": {}, \"limit\": 100}\n"
+        case .meilisearch: return "{\"index\": \(quoted(table)), \"q\": \"\", \"limit\": 100}\n"
+        case .qdrant: return "{\"collection\": \(quoted(table)), \"limit\": 100}\n"
+        case .influxdb:
+            return "from(bucket: \(quoted(database)))\n  |> range(start: -1h)\n  |> filter(fn: (r) => r._measurement == \(quoted(table)))\n"
+        default: return nil
+        }
+    }
+
+    /// Engines reached over HTTP, where a base URL can replace host and port.
+    public var usesHTTP: Bool {
+        switch self {
+        case .elasticsearch, .trino, .libsql, .d1, .meilisearch, .qdrant, .influxdb, .couchdb: return true
+        default: return false
         }
     }
 }

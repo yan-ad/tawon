@@ -644,7 +644,8 @@ private struct SidebarTableRow: View {
                 let tab = state.openNewQueryTab(connection: conn, database: dbName)
                 tab.schema = schemaName.isEmpty ? nil : schemaName
                 let qualified = schemaName.isEmpty ? table.name : "\(schemaName).\(table.name)"
-                tab.sqlText = "SELECT *\nFROM \(qualified)\nLIMIT 100;\n"
+                tab.sqlText = conn.engine.starterQuery(database: dbName, table: table.name)
+                    ?? "SELECT *\nFROM \(qualified)\nLIMIT 100;\n"
             }
             let pinned = state.isPinned(connectionId: conn.id, database: dbName, schema: schemaName, name: table.name)
             Button(pinned ? "Unpin from Sidebar" : "Pin to Top of Sidebar") {

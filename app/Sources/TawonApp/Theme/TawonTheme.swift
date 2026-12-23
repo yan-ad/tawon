@@ -130,6 +130,19 @@ public enum TawonTheme {
         case .elasticsearch: return Color(hex: 0x00BFB3)
         case .redis: return Color(hex: 0xFF453A)
         case .mongodb: return Color(hex: 0x30D158)
+        case .cockroachdb: return Color(hex: 0x6933FF)
+        case .redshift: return Color(hex: 0x8C4FFF)
+        case .questdb: return Color(hex: 0xD14671)
+        case .tidb: return Color(hex: 0xE30C34)
+        case .starrocks: return Color(hex: 0x19A3FF)
+        case .dolt: return Color(hex: 0x3F66FF)
+        case .trino: return Color(hex: 0xDD00A1)
+        case .libsql: return Color(hex: 0x4FF8D2)
+        case .d1: return Color(hex: 0xF38020)
+        case .meilisearch: return Color(hex: 0xFF5CAA)
+        case .qdrant: return Color(hex: 0xDC244C)
+        case .influxdb: return Color(hex: 0x22ADF6)
+        case .couchdb: return Color(hex: 0xE42528)
         }
     }
 

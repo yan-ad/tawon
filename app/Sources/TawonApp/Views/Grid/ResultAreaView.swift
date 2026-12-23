@@ -379,7 +379,7 @@ struct ResultAreaView: View {
         HStack(spacing: 10) {
             HStack(spacing: 6) {
                 Text("\(result.rowCount) rows")
-                if isTable, tab.whereClause.isEmpty {
+                if isTable, tab.whereClause.isEmpty, state.connection(for: tab.connectionId)?.engine.usesSQL != false {
                     if let total = tab.totalRows {
                         Text("of \(total)")
                     } else if tab.isCountingRows {
