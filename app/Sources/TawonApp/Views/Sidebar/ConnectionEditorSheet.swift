@@ -25,10 +25,15 @@ public struct ConnectionEditorSheet: View {
     @LocalState private var sshUser: String
     @LocalState private var sshKeyPath: String
     @LocalState private var sshPassword: String
+    @LocalState private var sshJumpHost: String
+    @LocalState private var sshJumpPort: String
+    @LocalState private var sshJumpUser: String
 
     @LocalState private var tlsEnabled: Bool
     @LocalState private var tlsSkipVerify: Bool
 
+    @LocalState private var quickURI: String = ""
+    @LocalState private var quickURIError: String?
     @LocalState private var testResult: ConnectionTestResult?
     @LocalState private var isTesting: Bool = false
 
@@ -58,6 +63,9 @@ public struct ConnectionEditorSheet: View {
         _sshUser = State(initialValue: c?.ssh?.username ?? "")
         _sshKeyPath = State(initialValue: c?.ssh?.privateKeyPath ?? "~/.ssh/id_ed25519")
         _sshPassword = State(initialValue: c?.ssh?.password ?? "")
+        _sshJumpHost = State(initialValue: c?.ssh?.jumpHost ?? "")
+        _sshJumpPort = State(initialValue: c?.ssh?.jumpPort.map(String.init) ?? "22")
+        _sshJumpUser = State(initialValue: c?.ssh?.jumpUsername ?? "")
 
         _tlsEnabled = State(initialValue: c?.tls?.enabled ?? false)
         _tlsSkipVerify = State(initialValue: c?.tls?.skipVerify ?? false)
@@ -89,6 +97,22 @@ public struct ConnectionEditorSheet: View {
             Divider()
 
             Form {
+                Section("Quick Import from Connection URI") {
+                    HStack(spacing: 8) {
+                        TextField("Paste postgres://, mysql://, mongodb+srv://, rediss://, sqlite://…", text: $quickURI)
+                            .font(.system(size: 11.5, design: .monospaced))
+                        Button("Parse") {
+                            Task { await applyQuickURI() }
+                        }
+                        .buttonStyle(.glass)
+                        .controlSize(.small)
+                        .disabled(quickURI.trimmingCharacters(in: .whitespaces).isEmpty)
+                    }
+                    if let err = quickURIError {
+                        Text(err).font(.caption).foregroundStyle(TawonTheme.prodRed)
+                    }
+                }
+
                 Section("General") {
                     TextField("Connection Name", text: $name, prompt: Text("e.g. Analytics Prod"))
                     TextField("Folder (optional)", text: $folder, prompt: Text("e.g. Production, Analytics, Local"))
@@ -146,6 +170,13 @@ public struct ConnectionEditorSheet: View {
                             TextField("SSH Username", text: $sshUser)
                             TextField("Private Key Path", text: $sshKeyPath)
                             SecureField("SSH Password / Passphrase", text: $sshPassword)
+                            HStack {
+                                TextField("Bastion / Jump Host (optional)", text: $sshJumpHost)
+                                TextField("Jump Port", text: $sshJumpPort).frame(width: 80)
+                            }
+                            if !sshJumpHost.trimmingCharacters(in: .whitespaces).isEmpty {
+                                TextField("Jump Username (defaults to SSH User)", text: $sshJumpUser)
+                            }
                         }
                     }
                 }
@@ -234,9 +265,31 @@ public struct ConnectionEditorSheet: View {
                 username: sshUser,
                 authMethod: sshKeyPath.isEmpty ? "password" : "key",
                 password: sshPassword.isEmpty ? nil : sshPassword,
-                privateKeyPath: sshKeyPath
+                privateKeyPath: sshKeyPath,
+                jumpHost: sshJumpHost.trimmingCharacters(in: .whitespaces).isEmpty ? nil : sshJumpHost.trimmingCharacters(in: .whitespaces),
+                jumpPort: Int(sshJumpPort),
+                jumpUsername: sshJumpUser.trimmingCharacters(in: .whitespaces).isEmpty ? nil : sshJumpUser.trimmingCharacters(in: .whitespaces)
             ) : nil,
             tls: tlsEnabled ? TLSConfig(enabled: true, mode: "require", skipVerify: tlsSkipVerify) : nil
         )
+    }
+
+    private func applyQuickURI() async {
+        quickURIError = nil
+        do {
+            let parsed = try await state.parseConnectionURI(quickURI)
+            engine = parsed.engine
+            if name.isEmpty { name = parsed.name }
+            host = parsed.host ?? "127.0.0.1"
+            port = parsed.port.map(String.init) ?? ""
+            database = parsed.database ?? ""
+            username = parsed.username ?? ""
+            password = parsed.password ?? ""
+            filePath = parsed.filePath ?? ""
+            uri = parsed.uri ?? ""
+            tlsEnabled = parsed.tls?.enabled ?? false
+        } catch {
+            quickURIError = error.localizedDescription
+        }
     }
 }

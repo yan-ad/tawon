@@ -16,6 +16,8 @@ A native macOS database IDE (macOS 26+) built with Swift (SwiftUI + AppKit/TextK
 
 ## Quick Start
 
+See [ROADMAP.md](ROADMAP.md) for the full feature matrix and upcoming milestones.
+
 ```bash
 # Build Go engine + Swift app and create build/Tawon.app
 make bundle

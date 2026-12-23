@@ -51,6 +51,9 @@ public final class WorkspaceTab: Identifiable {
     public var showExplainView: Bool = false
     public var structure: TableStructure?
     public var erDiagram: ERDiagram?
+    public var lintIssues: [LintIssue] = []
+    public var pinnedBaselineResult: QueryResult?
+    public var tableRelations: [TableRelationLink] = []
     public var errorMessage: String?
 
     public var stagedEdits: [String: StagedCellEdit] = [:] // "\(row):\(col)" -> edit
@@ -137,6 +140,11 @@ public final class AppState {
     public var showMCPSettingsSheet: Bool = false
     public var showAuditLogSheet: Bool = false
     public var showBenchmarkSheet: Bool = false
+    public var showSchemaDocsSheet: Bool = false
+    public var showSettingsSheet: Bool = false
+    public var workspaceSettings: WorkspaceSettings = .default
+    public var createTableTarget: (connectionId: String, database: String, schema: String)?
+    public var pendingTableClone: (action: String, connectionId: String, database: String, schema: String, table: String)?
     public var auditEntries: [AuditEntry] = []
     public var sidebarVisible: Bool = true
     public var sidebarWidth: CGFloat = 256
@@ -168,6 +176,9 @@ public final class AppState {
                 params: HistoryListParams(connectionId: "", limit: 100)
             )
             self.savedQueries = (try? await client.callVoidParams(method: "savedQuery.list")) ?? []
+            if let loadedSettings: WorkspaceSettings = try? await client.callVoidParams(method: "settings.get") {
+                self.workspaceSettings = loadedSettings
+            }
             self.engineReady = true
             self.engineError = nil
             self.statusMessage = "Engine ready • \(engines.count) native drivers loaded"
@@ -459,6 +470,7 @@ public final class AppState {
         tabs.append(tab)
         selectedTabID = tab.id
         await reloadTableData(for: tab)
+        tab.tableRelations = await fetchTableRelations(connectionId: connectionId, database: database, schema: schema, table: table)
     }
 
     public func openTableStructureTab(connectionId: String, database: String, schema: String, table: String) async {
@@ -699,6 +711,79 @@ public final class AppState {
         }
         let res: MaintenanceResult = try await rpc.call(method: "admin.maintenance", params: req)
         statusMessage = "\(req.action.capitalized) completed in \(res.durationMs) ms: \(res.output)"
+        return res
+    }
+
+    // MARK: - Batch 7: URI Parser, Go SQL Formatter & Linter, Database Users Inspector
+
+    public func parseConnectionURI(_ uri: String) async throws -> ConnectionConfig {
+        guard let rpc else { throw RPCClientError.notConnected }
+        return try await rpc.call(method: "connection.parseURI", params: URIParam(uri: uri))
+    }
+
+    public func listDatabaseUsers(connectionId: String) async throws -> [DatabaseUser] {
+        guard let rpc else { throw RPCClientError.notConnected }
+        if !connectedIDs.contains(connectionId), let c = connection(for: connectionId) {
+            await connect(c)
+        }
+        return try await rpc.call(method: "admin.users", params: ConnectionIDParam(connectionId: connectionId))
+    }
+
+    public func lintSQL(in tab: WorkspaceTab) async {
+        guard let rpc else { return }
+        if let issues: [LintIssue] = try? await rpc.call(method: "query.lint", params: SQLTextParam(sql: tab.sqlText)) {
+            tab.lintIssues = issues
+        }
+    }
+
+    // MARK: - Phase 8: Schema Docs, Bidirectional FK Jump, SQL Backup Restore
+
+    public func generateSchemaDocs(_ req: SchemaDocRequest) async throws -> SchemaDocResult {
+        guard let rpc else { throw RPCClientError.notConnected }
+        if !connectedIDs.contains(req.connectionId), let c = connection(for: req.connectionId) {
+            await connect(c)
+        }
+        let res: SchemaDocResult = try await rpc.call(method: "docs.generate", params: req)
+        statusMessage = "Generated \(res.format.uppercased()) documentation for \(res.tableCount) table(s)"
+        return res
+    }
+
+    public func fetchTableRelations(connectionId: String, database: String, schema: String, table: String) async -> [TableRelationLink] {
+        guard let rpc else { return [] }
+        return (try? await rpc.call(
+            method: "schema.tableRelations",
+            params: TableStructureParams(connectionId: connectionId, database: database, schema: schema, table: table)
+        )) ?? []
+    }
+
+    public func jumpToRelatedRows(from tab: WorkspaceTab, link: TableRelationLink, valueLiteral: String) async {
+        guard let cid = tab.connectionId else { return }
+        let db = tab.database ?? ""
+        let targetSchema = link.targetSchema ?? tab.schema ?? ""
+        let newTab = WorkspaceTab(
+            kind: .tableData,
+            title: "\(link.targetTable) (\(link.targetColumn)=\(valueLiteral))",
+            connectionId: cid,
+            database: db,
+            schema: targetSchema.isEmpty ? nil : targetSchema,
+            table: link.targetTable
+        )
+        newTab.whereClause = "\(link.targetColumn) = \(valueLiteral)"
+        tabs.append(newTab)
+        selectedTabID = newTab.id
+        scheduleSaveWorkspaceTabs()
+        await reloadTableData(for: newTab)
+        newTab.tableRelations = await fetchTableRelations(connectionId: cid, database: db, schema: targetSchema, table: link.targetTable)
+    }
+
+    public func restoreDatabase(_ req: RestoreDatabaseRequest) async throws -> RestoreDatabaseResult {
+        guard let rpc else { throw RPCClientError.notConnected }
+        if !connectedIDs.contains(req.connectionId), let c = connection(for: req.connectionId) {
+            await connect(c)
+        }
+        let res: RestoreDatabaseResult = try await rpc.call(method: "backup.restoreDatabase", params: req)
+        await loadTables(connectionId: req.connectionId, database: req.database ?? "", schema: req.schema ?? "")
+        statusMessage = "Restored \(res.executedStatements) statement(s) (\(res.failedStatements) failed) in \(res.durationMs) ms"
         return res
     }
 
@@ -1033,7 +1118,7 @@ public final class AppState {
                     database: tab.database,
                     schema: tab.schema,
                     sql: sqlToRun,
-                    limit: 1000,
+                    limit: workspaceSettings.defaultRowLimit,
                     confirmDanger: confirmDanger
                 )
             )
@@ -1425,17 +1510,17 @@ public final class AppState {
     }
 
     public func formatSQL(in tab: WorkspaceTab) {
-        let clauses = ["SELECT", "FROM", "WHERE", "LEFT JOIN", "RIGHT JOIN", "INNER JOIN", "JOIN", "GROUP BY", "ORDER BY", "HAVING", "LIMIT", "OFFSET"]
-        var formatted = tab.sqlText
-            .replacingOccurrences(of: "\r\n", with: "\n")
-            .components(separatedBy: .whitespacesAndNewlines)
-            .filter { !$0.isEmpty }
-            .joined(separator: " ")
-        for kw in clauses {
-            formatted = formatted.replacingOccurrences(of: " \(kw) ", with: "\n\(kw) ", options: .caseInsensitive)
+        guard let rpc else { return }
+        let raw = tab.sqlText
+        Task {
+            if let res: FormatSQLResponse = try? await rpc.call(method: "query.format", params: SQLTextParam(sql: raw)),
+               !res.sql.isEmpty {
+                tab.sqlText = res.sql + "\n"
+                tab.isModified = true
+                await lintSQL(in: tab)
+                statusMessage = "Formatted SQL"
+            }
         }
-        tab.sqlText = formatted
-        tab.isModified = true
     }
 
     public func toggleComment(in tab: WorkspaceTab) {
@@ -1465,6 +1550,31 @@ public final class AppState {
         ) {
             self.history = list
         }
+    }
+
+    // MARK: - Workspace Preferences & Table Management (Phase 9)
+
+    public func saveWorkspaceSettings(_ settings: WorkspaceSettings) async throws -> WorkspaceSettings {
+        guard let rpc else { throw NSError(domain: "Tawon", code: 1, userInfo: [NSLocalizedDescriptionKey: "Engine not running"]) }
+        let saved: WorkspaceSettings = try await rpc.call(method: "settings.save", params: settings)
+        self.workspaceSettings = saved
+        statusMessage = "Saved workspace preferences"
+        return saved
+    }
+
+    public func duplicateTable(_ req: DuplicateTableRequest) async throws -> DuplicateTableResult {
+        guard let rpc else { throw NSError(domain: "Tawon", code: 1, userInfo: [NSLocalizedDescriptionKey: "Engine not running"]) }
+        let res: DuplicateTableResult = try await rpc.call(method: "schema.duplicateTable", params: req)
+        await loadTables(connectionId: req.connectionId, database: req.database ?? "", schema: req.schema ?? "")
+        statusMessage = "Duplicated \(res.sourceTable) → \(res.targetTable) (\(res.copiedRows) rows in \(res.durationMs) ms)"
+        return res
+    }
+
+    public func renameTable(_ req: RenameTableRequest) async throws {
+        guard let rpc else { throw NSError(domain: "Tawon", code: 1, userInfo: [NSLocalizedDescriptionKey: "Engine not running"]) }
+        let _: RenamedResponse = try await rpc.call(method: "schema.renameTable", params: req)
+        await loadTables(connectionId: req.connectionId, database: req.database ?? "", schema: req.schema ?? "")
+        statusMessage = "Renamed table \(req.oldName) → \(req.newName)"
     }
 }
 
@@ -1542,5 +1652,8 @@ private struct UpdatedResponse: Decodable, Sendable { let updated: Bool }
 private struct SaveTabsParams: Encodable, Sendable { let tabs: [SavedTabState] }
 private struct SavedResponse: Decodable, Sendable { let saved: Bool }
 private struct SQLTextParam: Encodable, Sendable { let sql: String }
+private struct URIParam: Encodable, Sendable { let uri: String }
+private struct FormatSQLResponse: Decodable, Sendable { let sql: String }
 private struct TruncateResponse: Decodable, Sendable { let truncated: Bool }
 private struct DropResponse: Decodable, Sendable { let dropped: Bool }
+private struct RenamedResponse: Decodable, Sendable { let renamed: Bool }

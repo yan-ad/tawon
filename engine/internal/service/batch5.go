@@ -18,6 +18,7 @@ import (
 
 	"github.com/tawon-app/tawon/engine/internal/dialect"
 	"github.com/tawon-app/tawon/engine/internal/types"
+	"github.com/tawon-app/tawon/engine/internal/xlsx"
 )
 
 // MARK: - Synthetic / Mock Data Generator (FK-Aware + Semantic)
@@ -468,10 +469,35 @@ func (s *Service) ExportQuery(ctx context.Context, req types.ExportQueryRequest)
 			}
 		}
 
+	case "xlsx", "excel":
+		headers := make([]string, len(res.Columns))
+		for i, c := range res.Columns {
+			headers[i] = c.Name
+		}
+		sheetRows := make([][]any, len(res.Rows))
+		for ri, row := range res.Rows {
+			vals := make([]any, len(res.Columns))
+			for ci := range res.Columns {
+				if ci >= len(row) || row[ci].Kind == types.CellNull {
+					vals[ci] = nil
+				} else if row[ci].Raw != nil {
+					vals[ci] = row[ci].Raw
+				} else {
+					vals[ci] = row[ci].Display
+				}
+			}
+			sheetRows[ri] = vals
+		}
+		sheetName := strings.TrimSpace(req.Table)
+		if sheetName == "" {
+			sheetName = "QueryResult"
+		}
+		writeErr = xlsx.WriteSheet(bufW, sheetName, headers, sheetRows)
+
 	default:
 		_ = f.Close()
 		_ = os.Remove(outPath)
-		return nil, fmt.Errorf("unsupported export format %q (supported: csv, json, ndjson, sql, markdown)", format)
+		return nil, fmt.Errorf("unsupported export format %q (supported: csv, json, ndjson, sql, markdown, xlsx)", format)
 	}
 
 	if writeErr != nil {

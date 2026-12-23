@@ -10,11 +10,13 @@ import SwiftUI
 public struct SQLCodeEditorView: NSViewRepresentable {
     @Binding public var text: String
     public var catalog: CompletionCatalog?
+    public var fontSize: CGFloat
     public var onExecute: (String) -> Void
 
-    public init(text: Binding<String>, catalog: CompletionCatalog?, onExecute: @escaping (String) -> Void) {
+    public init(text: Binding<String>, catalog: CompletionCatalog?, fontSize: CGFloat = 13.5, onExecute: @escaping (String) -> Void) {
         self._text = text
         self.catalog = catalog
+        self.fontSize = fontSize
         self.onExecute = onExecute
     }
 
@@ -56,7 +58,7 @@ public struct SQLCodeEditorView: NSViewRepresentable {
         let paragraph = NSMutableParagraphStyle()
         paragraph.lineSpacing = 3
         textView.defaultParagraphStyle = paragraph
-        textView.font = NSFont.monospacedSystemFont(ofSize: 13.5, weight: .regular)
+        textView.font = NSFont.monospacedSystemFont(ofSize: fontSize, weight: .regular)
         textView.textColor = TawonTheme.nsSyntaxPunctuation
         textView.insertionPointColor = TawonTheme.nsCaret
         textView.selectedTextAttributes = [
@@ -65,6 +67,8 @@ public struct SQLCodeEditorView: NSViewRepresentable {
 
         textView.isRichText = false
         textView.allowsUndo = true
+        textView.usesFindBar = true
+        textView.isIncrementalSearchingEnabled = true
         textView.isAutomaticQuoteSubstitutionEnabled = false
         textView.isAutomaticDashSubstitutionEnabled = false
         textView.isAutomaticSpellingCorrectionEnabled = false
@@ -107,6 +111,12 @@ public struct SQLCodeEditorView: NSViewRepresentable {
     public func updateNSView(_ nsView: SQLCodeEditorContainerView, context: Context) {
         context.coordinator.parent = self
         guard let textView = nsView.scrollView.documentView as? SQLTextView else { return }
+        if textView.font?.pointSize != fontSize {
+            textView.font = NSFont.monospacedSystemFont(ofSize: fontSize, weight: .regular)
+            SQLSyntaxHighlighter.highlight(textView: textView)
+            textView.needsDisplay = true
+            nsView.gutterView.needsDisplay = true
+        }
         if textView.string != text {
             let selected = textView.selectedRange()
             textView.string = text

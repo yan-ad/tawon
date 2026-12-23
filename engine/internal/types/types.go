@@ -26,7 +26,7 @@ const (
 	EnvProduction  EnvironmentTag = "production"
 )
 
-// SSHConfig configures optional SSH port-forwarding for a database connection.
+// SSHConfig configures optional SSH port-forwarding (with optional ProxyJump bastion) for a database connection.
 type SSHConfig struct {
 	Enabled        bool   `json:"enabled"`
 	Host           string `json:"host,omitempty"`
@@ -36,6 +36,9 @@ type SSHConfig struct {
 	Password       string `json:"password,omitempty"`   // ephemeral, stored in Keychain by client
 	PrivateKeyPath string `json:"privateKeyPath,omitempty"`
 	Passphrase     string `json:"passphrase,omitempty"` // ephemeral, stored in Keychain by client
+	JumpHost       string `json:"jumpHost,omitempty"`
+	JumpPort       int    `json:"jumpPort,omitempty"`
+	JumpUsername   string `json:"jumpUsername,omitempty"`
 }
 
 // TLSConfig configures TLS/mTLS transport options.
@@ -818,5 +821,122 @@ type MaintenanceResult struct {
 	Output      string `json:"output"`
 	DurationMs  int64  `json:"durationMs"`
 }
+
+// LintIssue represents one static diagnostic reported by the SQL linter.
+type LintIssue struct {
+	Severity string `json:"severity"` // "error" | "warning" | "info"
+	Code     string `json:"code"`
+	Message  string `json:"message"`
+	Line     int    `json:"line"`
+}
+
+// DatabaseUser describes a database user, login, or role returned by the security inspector.
+type DatabaseUser struct {
+	Name      string   `json:"name"`
+	Roles     []string `json:"roles,omitempty"`
+	Superuser bool     `json:"superuser"`
+	CanLogin  bool     `json:"canLogin"`
+	Detail    string   `json:"detail,omitempty"`
+}
+
+// SchemaDocRequest generates a Markdown or HTML data dictionary for a database/schema.
+type SchemaDocRequest struct {
+	ConnectionID string `json:"connectionId"`
+	Database     string `json:"database,omitempty"`
+	Schema       string `json:"schema,omitempty"`
+	Format       string `json:"format"` // "markdown" | "html"
+	OutputPath   string `json:"outputPath,omitempty"`
+}
+
+// SchemaDocResult returns the generated documentation content and summary counts.
+type SchemaDocResult struct {
+	Format     string `json:"format"`
+	Content    string `json:"content"`
+	TableCount int    `json:"tableCount"`
+	OutputPath string `json:"outputPath,omitempty"`
+	DurationMs int64  `json:"durationMs"`
+}
+
+// TableRelationLink describes an outgoing or incoming foreign-key link for instant row jumping.
+type TableRelationLink struct {
+	Direction    string `json:"direction"` // "outgoing" | "incoming"
+	LocalColumn  string `json:"localColumn"`
+	TargetSchema string `json:"targetSchema,omitempty"`
+	TargetTable  string `json:"targetTable"`
+	TargetColumn string `json:"targetColumn"`
+	Constraint   string `json:"constraint,omitempty"`
+}
+
+// RestoreDatabaseRequest restores a .sql or .sql.gz backup file into a target database.
+type RestoreDatabaseRequest struct {
+	ConnectionID string `json:"connectionId"`
+	Database     string `json:"database,omitempty"`
+	Schema       string `json:"schema,omitempty"`
+	FilePath     string `json:"filePath"`
+	StopOnError  bool   `json:"stopOnError,omitempty"`
+}
+
+// RestoreDatabaseResult summarizes a SQL backup restore run.
+type RestoreDatabaseResult struct {
+	FilePath           string   `json:"filePath"`
+	ExecutedStatements int      `json:"executedStatements"`
+	FailedStatements   int      `json:"failedStatements"`
+	Errors             []string `json:"errors,omitempty"`
+	DurationMs         int64    `json:"durationMs"`
+}
+
+// WorkspaceSettings persists non-secret editor, query, and safety preferences in workspace.sqlite.
+type WorkspaceSettings struct {
+	EditorFontSize       int    `json:"editorFontSize"`
+	EditorTabSize        int    `json:"editorTabSize"`
+	DefaultRowLimit      int    `json:"defaultRowLimit"`
+	QueryTimeoutSeconds  int    `json:"queryTimeoutSeconds"`
+	NullDisplayLabel     string `json:"nullDisplayLabel"`
+	AutoFormatBeforeSave bool   `json:"autoFormatBeforeSave"`
+	ConfirmDestructive   bool   `json:"confirmDestructive"`
+	SafeWritePolicy      string `json:"safeWritePolicy"` // "read_only" | "safe_write" | "high_risk_write"
+}
+
+// DefaultWorkspaceSettings returns Tawon's default workspace preferences.
+func DefaultWorkspaceSettings() WorkspaceSettings {
+	return WorkspaceSettings{
+		EditorFontSize:       13,
+		EditorTabSize:        2,
+		DefaultRowLimit:      500,
+		QueryTimeoutSeconds:  30,
+		NullDisplayLabel:     "NULL",
+		AutoFormatBeforeSave: false,
+		ConfirmDestructive:   true,
+		SafeWritePolicy:      "safe_write",
+	}
+}
+
+// DuplicateTableRequest clones an existing table's schema (and optionally rows) into a new table.
+type DuplicateTableRequest struct {
+	ConnectionID string `json:"connectionId"`
+	Database     string `json:"database,omitempty"`
+	Schema       string `json:"schema,omitempty"`
+	SourceTable  string `json:"sourceTable"`
+	TargetTable  string `json:"targetTable"`
+	CopyData     bool   `json:"copyData"`
+}
+
+// DuplicateTableResult summarizes a table clone operation.
+type DuplicateTableResult struct {
+	SourceTable string `json:"sourceTable"`
+	TargetTable string `json:"targetTable"`
+	CopiedRows  int64  `json:"copiedRows"`
+	DurationMs  int64  `json:"durationMs"`
+}
+
+// RenameTableRequest renames a table in place using dialect-specific DDL.
+type RenameTableRequest struct {
+	ConnectionID string `json:"connectionId"`
+	Database     string `json:"database,omitempty"`
+	Schema       string `json:"schema,omitempty"`
+	OldName      string `json:"oldName"`
+	NewName      string `json:"newName"`
+}
+
 
 

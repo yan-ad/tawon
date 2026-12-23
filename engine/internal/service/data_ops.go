@@ -72,6 +72,9 @@ func (s *Service) ImportCSV(ctx context.Context, req types.CSVImportRequest) (*t
 	if ac.cfg.ReadOnly {
 		return nil, fmt.Errorf("%w: connection %q is read-only", ErrGuardBlocked, ac.cfg.Name)
 	}
+	if strings.HasSuffix(strings.ToLower(strings.TrimSpace(req.FilePath)), ".xlsx") {
+		return s.importXLSXIntoTable(ctx, ac, req)
+	}
 	f, err := os.Open(req.FilePath)
 	if err != nil {
 		return nil, fmt.Errorf("open csv %q: %w", req.FilePath, err)

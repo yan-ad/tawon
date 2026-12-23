@@ -111,6 +111,12 @@ CREATE TABLE IF NOT EXISTS audit_log (
 );
 
 CREATE INDEX IF NOT EXISTS idx_audit_log_created_at ON audit_log(created_at DESC);
+
+CREATE TABLE IF NOT EXISTS app_settings (
+    key TEXT PRIMARY KEY,
+    value_json TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
 `
 	if _, err := s.db.Exec(schema); err != nil {
 		return fmt.Errorf("migrate workspace schema: %w", err)
@@ -439,4 +445,40 @@ FROM audit_log ORDER BY created_at DESC LIMIT ?`, limit)
 		out = append(out, e)
 	}
 	return out, rows.Err()
+}
+
+// SaveSetting stores a JSON-encoded non-secret setting under key.
+func (s *Store) SaveSetting(ctx context.Context, key string, value any) error {
+	raw, err := json.Marshal(value)
+	if err != nil {
+		return fmt.Errorf("marshal setting %q: %w", key, err)
+	}
+	_, err = s.db.ExecContext(ctx, `
+INSERT INTO app_settings (key, value_json, updated_at)
+VALUES (?, ?, ?)
+ON CONFLICT(key) DO UPDATE SET
+    value_json = excluded.value_json,
+    updated_at = excluded.updated_at`,
+		key, string(raw), time.Now().UTC().Format(time.RFC3339Nano),
+	)
+	if err != nil {
+		return fmt.Errorf("save setting %q: %w", key, err)
+	}
+	return nil
+}
+
+// LoadSetting loads a JSON-encoded setting into dst. Returns false if not set.
+func (s *Store) LoadSetting(ctx context.Context, key string, dst any) (bool, error) {
+	var raw string
+	err := s.db.QueryRowContext(ctx, `SELECT value_json FROM app_settings WHERE key = ?`, key).Scan(&raw)
+	if err == sql.ErrNoRows {
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("load setting %q: %w", key, err)
+	}
+	if err := json.Unmarshal([]byte(raw), dst); err != nil {
+		return false, fmt.Errorf("unmarshal setting %q: %w", key, err)
+	}
+	return true, nil
 }

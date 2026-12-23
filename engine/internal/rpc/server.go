@@ -949,6 +949,127 @@ func (s *Server) dispatch(ctx context.Context, req Request) Response {
 		}
 		return ok(res)
 
+	case "connection.parseURI":
+		var p struct {
+			URI string `json:"uri"`
+		}
+		if err := json.Unmarshal(req.Params, &p); err != nil {
+			return fail(CodeInvalidParams, err)
+		}
+		res, err := s.svc.ParseConnectionURI(p.URI)
+		if err != nil {
+			return mapErr(err)
+		}
+		return ok(res)
+
+	case "query.format":
+		var p struct {
+			SQL string `json:"sql"`
+		}
+		if err := json.Unmarshal(req.Params, &p); err != nil {
+			return fail(CodeInvalidParams, err)
+		}
+		return ok(map[string]string{"sql": s.svc.FormatSQL(p.SQL)})
+
+	case "query.lint":
+		var p struct {
+			SQL string `json:"sql"`
+		}
+		if err := json.Unmarshal(req.Params, &p); err != nil {
+			return fail(CodeInvalidParams, err)
+		}
+		return ok(s.svc.LintSQL(p.SQL))
+
+	case "admin.users":
+		var p struct {
+			ConnectionID string `json:"connectionId"`
+		}
+		if err := json.Unmarshal(req.Params, &p); err != nil {
+			return fail(CodeInvalidParams, err)
+		}
+		res, err := s.svc.ListDatabaseUsers(ctx, p.ConnectionID)
+		if err != nil {
+			return mapErr(err)
+		}
+		return ok(res)
+
+	case "docs.generate":
+		var dReq types.SchemaDocRequest
+		if err := json.Unmarshal(req.Params, &dReq); err != nil {
+			return fail(CodeInvalidParams, err)
+		}
+		res, err := s.svc.GenerateSchemaDocs(ctx, dReq)
+		if err != nil {
+			return mapErr(err)
+		}
+		return ok(res)
+
+	case "schema.tableRelations":
+		var p struct {
+			ConnectionID string `json:"connectionId"`
+			Database     string `json:"database"`
+			Schema       string `json:"schema"`
+			Table        string `json:"table"`
+		}
+		if err := json.Unmarshal(req.Params, &p); err != nil {
+			return fail(CodeInvalidParams, err)
+		}
+		res, err := s.svc.GetTableRelations(ctx, p.ConnectionID, p.Database, p.Schema, p.Table)
+		if err != nil {
+			return mapErr(err)
+		}
+		return ok(res)
+
+	case "backup.restoreDatabase":
+		var rReq types.RestoreDatabaseRequest
+		if err := json.Unmarshal(req.Params, &rReq); err != nil {
+			return fail(CodeInvalidParams, err)
+		}
+		res, err := s.svc.RestoreDatabase(ctx, rReq)
+		if err != nil {
+			return mapErr(err)
+		}
+		return ok(res)
+
+	case "settings.get":
+		res, err := s.svc.GetWorkspaceSettings(ctx)
+		if err != nil {
+			return mapErr(err)
+		}
+		return ok(res)
+
+	case "settings.save":
+		var cfg types.WorkspaceSettings
+		if err := json.Unmarshal(req.Params, &cfg); err != nil {
+			return fail(CodeInvalidParams, err)
+		}
+		saved, err := s.svc.SaveWorkspaceSettings(ctx, cfg)
+		if err != nil {
+			return mapErr(err)
+		}
+		return ok(saved)
+
+	case "schema.duplicateTable":
+		var dReq types.DuplicateTableRequest
+		if err := json.Unmarshal(req.Params, &dReq); err != nil {
+			return fail(CodeInvalidParams, err)
+		}
+		res, err := s.svc.DuplicateTable(ctx, dReq)
+		if err != nil {
+			return mapErr(err)
+		}
+		return ok(res)
+
+	case "schema.renameTable":
+		var rReq types.RenameTableRequest
+		if err := json.Unmarshal(req.Params, &rReq); err != nil {
+			return fail(CodeInvalidParams, err)
+		}
+		if err := s.svc.RenameTable(ctx, rReq); err != nil {
+			return mapErr(err)
+		}
+		return ok(map[string]bool{"renamed": true})
+
 	default:
 		return fail(CodeMethodNotFound, fmt.Errorf("method %q not found", req.Method))
 	}

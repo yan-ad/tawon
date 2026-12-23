@@ -20,7 +20,15 @@ public struct ServerMonitorView: View {
         }
     }
 
+    enum MonitorTab: String, CaseIterable, Identifiable {
+        case processes = "Active Processes"
+        case users = "Users & Roles"
+        var id: String { rawValue }
+    }
+
     @LocalState private var snapshot: ServerMonitorSnapshot?
+    @LocalState private var users: [DatabaseUser] = []
+    @LocalState private var activeTab: MonitorTab = .processes
     @LocalState private var refreshInterval: RefreshInterval = .fiveSeconds
     @LocalState private var searchText: String = ""
     @LocalState private var isLoading: Bool = false
@@ -232,11 +240,17 @@ public struct ServerMonitorView: View {
                         }
                     }
 
-                    // Active Processes Header
+                    // Active Processes / Users & Roles Header
                     HStack {
-                        Text("ACTIVE PROCESSES & QUERIES (\(filteredProcesses.count))")
-                            .font(.system(size: 10.5, weight: .semibold))
-                            .foregroundStyle(.secondary)
+                        Picker("", selection: $activeTab) {
+                            ForEach(MonitorTab.allCases) { mt in
+                                Text(mt == .processes ? "Active Processes (\(filteredProcesses.count))" : "Users & Roles (\(users.count))").tag(mt)
+                            }
+                        }
+                        .pickerStyle(.segmented)
+                        .frame(width: 340)
+                        .controlSize(.small)
+
                         Spacer()
                         Text("Captured \(snap.capturedAt)")
                             .font(.system(size: 10.5, design: .monospaced))
@@ -246,7 +260,56 @@ public struct ServerMonitorView: View {
 
                     Divider()
 
-                    if filteredProcesses.isEmpty {
+                    if activeTab == .users {
+                        if users.isEmpty {
+                            Text("No users or roles reported for this engine.")
+                                .font(.system(size: 12.5))
+                                .foregroundStyle(.secondary)
+                                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        } else {
+                            List(users) { u in
+                                HStack(spacing: 10) {
+                                    Image(systemName: u.superuser ? "crown.fill" : "person.fill")
+                                        .foregroundStyle(u.superuser ? TawonTheme.warningAmber : TawonTheme.accentBlue)
+                                        .frame(width: 18)
+                                    VStack(alignment: .leading, spacing: 2) {
+                                        HStack(spacing: 6) {
+                                            Text(u.name)
+                                                .font(.system(size: 12, weight: .semibold, design: .monospaced))
+                                            if u.superuser {
+                                                Text("SUPERUSER")
+                                                    .font(.system(size: 9, weight: .bold, design: .monospaced))
+                                                    .padding(.horizontal, 5)
+                                                    .padding(.vertical, 1)
+                                                    .background(TawonTheme.warningAmber.opacity(0.2), in: Capsule())
+                                                    .foregroundStyle(TawonTheme.warningAmber)
+                                            }
+                                            Text(u.canLogin ? "LOGIN" : "NO LOGIN")
+                                                .font(.system(size: 9, weight: .semibold, design: .monospaced))
+                                                .padding(.horizontal, 5)
+                                                .padding(.vertical, 1)
+                                                .background((u.canLogin ? TawonTheme.runGreen : Color.secondary).opacity(0.18), in: Capsule())
+                                                .foregroundStyle(u.canLogin ? TawonTheme.runGreen : .secondary)
+                                        }
+                                        if let roles = u.roles, !roles.isEmpty {
+                                            Text(roles.joined(separator: ", "))
+                                                .font(.system(size: 11, design: .monospaced))
+                                                .foregroundStyle(.secondary)
+                                        }
+                                        if let det = u.detail, !det.isEmpty {
+                                            Text(det)
+                                                .font(.system(size: 10.5, design: .monospaced))
+                                                .foregroundStyle(.tertiary)
+                                                .lineLimit(1)
+                                        }
+                                    }
+                                    Spacer()
+                                }
+                                .padding(.vertical, 3)
+                            }
+                            .listStyle(.inset)
+                        }
+                    } else if filteredProcesses.isEmpty {
                         VStack(spacing: 8) {
                             Image(systemName: "checkmark.seal")
                                 .font(.system(size: 26, weight: .light))
@@ -366,6 +429,9 @@ public struct ServerMonitorView: View {
         defer { isLoading = false }
         do {
             snapshot = try await state.getMonitorSnapshot(connectionId: cid)
+            if let u = try? await state.listDatabaseUsers(connectionId: cid) {
+                users = u
+            }
             errorMessage = nil
         } catch {
             errorMessage = error.localizedDescription

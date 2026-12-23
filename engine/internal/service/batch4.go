@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/parquet-go/parquet-go"
 
 	"github.com/tawon-app/tawon/engine/internal/dialect"
 	"github.com/tawon-app/tawon/engine/internal/driver"
@@ -454,8 +455,68 @@ func (s *Service) InspectLocalFile(ctx context.Context, filePath string) (*types
 			InitialSQL: fmt.Sprintf(`SELECT * FROM "%s" LIMIT 200;`, tableName),
 		}, nil
 
+	case ".parquet", ".pq":
+		tableName := sanitizeTableName(baseName)
+		scratchDir := filepath.Join(os.TempDir(), "tawon-files")
+		if err := os.MkdirAll(scratchDir, 0o700); err != nil {
+			return nil, fmt.Errorf("create scratch dir: %w", err)
+		}
+		dbPath := filepath.Join(scratchDir, fmt.Sprintf("%s-%s.sqlite", tableName, uuid.NewString()[:8]))
+		cfg, err := s.SaveConnection(ctx, types.ConnectionConfig{
+			Name:        "Parquet: " + baseName,
+			Engine:      types.EngineSQLite,
+			FilePath:    dbPath,
+			Environment: types.EnvDevelopment,
+		})
+		if err != nil {
+			return nil, err
+		}
+		if _, err := s.Connect(ctx, cfg); err != nil {
+			return nil, err
+		}
+		inserted, err := s.ingestParquetFile(ctx, cfg.ID, tableName, cleanPath)
+		if err != nil {
+			return nil, err
+		}
+		return &types.FilePreviewResult{
+			Connection: cfg,
+			TableName:  tableName,
+			RowCount:   inserted,
+			InitialSQL: fmt.Sprintf(`SELECT * FROM "%s" LIMIT 200;`, tableName),
+		}, nil
+
+	case ".xlsx":
+		tableName := sanitizeTableName(baseName)
+		scratchDir := filepath.Join(os.TempDir(), "tawon-files")
+		if err := os.MkdirAll(scratchDir, 0o700); err != nil {
+			return nil, fmt.Errorf("create scratch dir: %w", err)
+		}
+		dbPath := filepath.Join(scratchDir, fmt.Sprintf("%s-%s.sqlite", tableName, uuid.NewString()[:8]))
+		cfg, err := s.SaveConnection(ctx, types.ConnectionConfig{
+			Name:        "Excel: " + baseName,
+			Engine:      types.EngineSQLite,
+			FilePath:    dbPath,
+			Environment: types.EnvDevelopment,
+		})
+		if err != nil {
+			return nil, err
+		}
+		if _, err := s.Connect(ctx, cfg); err != nil {
+			return nil, err
+		}
+		inserted, err := s.ingestXLSXFile(ctx, cfg.ID, tableName, cleanPath)
+		if err != nil {
+			return nil, err
+		}
+		return &types.FilePreviewResult{
+			Connection: cfg,
+			TableName:  tableName,
+			RowCount:   inserted,
+			InitialSQL: fmt.Sprintf(`SELECT * FROM "%s" LIMIT 200;`, tableName),
+		}, nil
+
 	default:
-		return nil, fmt.Errorf("unsupported file type %q (supported: .csv, .tsv, .json, .jsonl, .sqlite, .db)", ext)
+		return nil, fmt.Errorf("unsupported file type %q (supported: .csv, .tsv, .json, .jsonl, .parquet, .xlsx, .sqlite, .db)", ext)
 	}
 }
 
@@ -666,6 +727,135 @@ func (s *Service) ingestJSONFile(ctx context.Context, connectionID, tableName, f
 			if err := flush(); err != nil {
 				return inserted, err
 			}
+		}
+	}
+	if err := flush(); err != nil {
+		return inserted, err
+	}
+	return inserted, nil
+}
+
+func (s *Service) ingestParquetFile(ctx context.Context, connectionID, tableName, filePath string) (int64, error) {
+	ac, err := s.getActive(connectionID)
+	if err != nil {
+		return 0, err
+	}
+	f, err := os.Open(filePath)
+	if err != nil {
+		return 0, fmt.Errorf("open parquet %q: %w", filePath, err)
+	}
+	defer f.Close()
+
+	fi, err := f.Stat()
+	if err != nil {
+		return 0, err
+	}
+	pf, err := parquet.OpenFile(f, fi.Size())
+	if err != nil {
+		return 0, fmt.Errorf("read parquet metadata: %w", err)
+	}
+
+	fields := pf.Schema().Fields()
+	if len(fields) == 0 {
+		return 0, fmt.Errorf("parquet file %q has no columns", filepath.Base(filePath))
+	}
+	colNames := make([]string, len(fields))
+	cols := make([]types.ColumnInfo, len(fields))
+	for i, field := range fields {
+		colNames[i] = field.Name()
+		sqlType := "TEXT"
+		if t := field.Type(); t != nil {
+			switch t.Kind() {
+			case parquet.Boolean, parquet.Int32, parquet.Int64:
+				sqlType = "INTEGER"
+			case parquet.Float, parquet.Double:
+				sqlType = "REAL"
+			}
+		}
+		cols[i] = types.ColumnInfo{
+			Name:            field.Name(),
+			DataType:        sqlType,
+			Nullable:        true,
+			OrdinalPosition: i + 1,
+		}
+	}
+
+	prof := dialect.For(types.EngineSQLite)
+	createSQL := prof.BuildCreateTableSQL("", "", &types.TableStructure{Table: tableName, Columns: cols})
+	if _, err := ac.session.ExecBatch(ctx, "", "", []string{createSQL}); err != nil {
+		return 0, err
+	}
+
+	reader := parquet.NewReader(pf)
+	defer reader.Close()
+
+	var (
+		batch    []string
+		inserted int64
+	)
+	flush := func() error {
+		if len(batch) == 0 {
+			return nil
+		}
+		if _, err := ac.session.ExecBatch(ctx, "", "", batch); err != nil {
+			return err
+		}
+		inserted += int64(len(batch))
+		batch = batch[:0]
+		return nil
+	}
+
+	rowBuf := make([]parquet.Row, 128)
+	const maxRows = 100000
+	for inserted < maxRows {
+		n, rErr := reader.ReadRows(rowBuf)
+		for i := 0; i < n; i++ {
+			row := rowBuf[i]
+			vals := make(map[string]any, len(colNames))
+			for _, v := range row {
+				colIdx := v.Column()
+				if colIdx < 0 || colIdx >= len(colNames) {
+					continue
+				}
+				colName := colNames[colIdx]
+				if v.IsNull() {
+					vals[colName] = nil
+					continue
+				}
+				switch v.Kind() {
+				case parquet.Boolean:
+					vals[colName] = v.Boolean()
+				case parquet.Int32:
+					vals[colName] = int64(v.Int32())
+				case parquet.Int64:
+					vals[colName] = v.Int64()
+				case parquet.Float:
+					vals[colName] = float64(v.Float())
+				case parquet.Double:
+					vals[colName] = v.Double()
+				default:
+					vals[colName] = v.String()
+				}
+			}
+			stmt, err := prof.BuildMutationSQL("", "", tableName, types.RowMutation{
+				Kind:   types.MutationInsert,
+				Values: vals,
+			})
+			if err != nil {
+				return inserted, err
+			}
+			batch = append(batch, stmt)
+			if len(batch) >= 200 {
+				if err := flush(); err != nil {
+					return inserted, err
+				}
+			}
+		}
+		if rErr == io.EOF {
+			break
+		}
+		if rErr != nil {
+			return inserted, fmt.Errorf("read parquet rows: %w", rErr)
 		}
 	}
 	if err := flush(); err != nil {

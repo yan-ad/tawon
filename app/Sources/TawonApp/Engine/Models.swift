@@ -83,6 +83,9 @@ public struct SSHConfig: Codable, Sendable, Hashable {
     public var password: String?
     public var privateKeyPath: String = "~/.ssh/id_ed25519"
     public var passphrase: String?
+    public var jumpHost: String?
+    public var jumpPort: Int?
+    public var jumpUsername: String?
 }
 
 public struct TLSConfig: Codable, Sendable, Hashable {
@@ -908,4 +911,109 @@ public struct MaintenanceResult: Codable, Sendable, Hashable {
     public let executedSql: String
     public let output: String
     public let durationMs: Int64
+}
+
+public struct LintIssue: Codable, Sendable, Identifiable, Hashable {
+    public let severity: String // "error" | "warning" | "info"
+    public let code: String
+    public let message: String
+    public let line: Int
+    public var id: String { "\(line)|\(code)|\(message)" }
+}
+
+public struct DatabaseUser: Codable, Sendable, Identifiable, Hashable {
+    public let name: String
+    public let roles: [String]?
+    public let superuser: Bool
+    public let canLogin: Bool
+    public let detail: String?
+    public var id: String { name }
+}
+
+public struct SchemaDocRequest: Codable, Sendable {
+    public let connectionId: String
+    public let database: String?
+    public let schema: String?
+    public let format: String
+    public let outputPath: String?
+}
+
+public struct SchemaDocResult: Codable, Sendable {
+    public let format: String
+    public let content: String
+    public let tableCount: Int
+    public let outputPath: String?
+    public let durationMs: Int64
+}
+
+public struct TableRelationLink: Codable, Sendable, Identifiable, Hashable {
+    public let direction: String // "outgoing" | "incoming"
+    public let localColumn: String
+    public let targetSchema: String?
+    public let targetTable: String
+    public let targetColumn: String
+    public let constraint: String?
+    public var id: String { "\(direction)|\(localColumn)|\(targetTable).\(targetColumn)" }
+}
+
+public struct RestoreDatabaseRequest: Codable, Sendable {
+    public let connectionId: String
+    public let database: String?
+    public let schema: String?
+    public let filePath: String
+    public let stopOnError: Bool
+}
+
+public struct RestoreDatabaseResult: Codable, Sendable {
+    public let filePath: String
+    public let executedStatements: Int
+    public let failedStatements: Int
+    public let errors: [String]?
+    public let durationMs: Int64
+}
+
+public struct WorkspaceSettings: Codable, Sendable, Hashable {
+    public var editorFontSize: Int
+    public var editorTabSize: Int
+    public var defaultRowLimit: Int
+    public var queryTimeoutSeconds: Int
+    public var nullDisplayLabel: String
+    public var autoFormatBeforeSave: Bool
+    public var confirmDestructive: Bool
+    public var safeWritePolicy: String // "read_only" | "safe_write" | "high_risk_write"
+
+    public static let `default` = WorkspaceSettings(
+        editorFontSize: 13,
+        editorTabSize: 2,
+        defaultRowLimit: 500,
+        queryTimeoutSeconds: 30,
+        nullDisplayLabel: "NULL",
+        autoFormatBeforeSave: false,
+        confirmDestructive: true,
+        safeWritePolicy: "safe_write"
+    )
+}
+
+public struct DuplicateTableRequest: Codable, Sendable {
+    public let connectionId: String
+    public let database: String?
+    public let schema: String?
+    public let sourceTable: String
+    public let targetTable: String
+    public let copyData: Bool
+}
+
+public struct DuplicateTableResult: Codable, Sendable {
+    public let sourceTable: String
+    public let targetTable: String
+    public let copiedRows: Int64
+    public let durationMs: Int64
+}
+
+public struct RenameTableRequest: Codable, Sendable {
+    public let connectionId: String
+    public let database: String?
+    public let schema: String?
+    public let oldName: String
+    public let newName: String
 }

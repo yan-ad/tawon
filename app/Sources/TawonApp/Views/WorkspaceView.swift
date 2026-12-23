@@ -113,7 +113,7 @@ public struct WorkspaceView: View {
                         .foregroundStyle(TawonTheme.accentBlue)
                     Text("Drop File to Query Instantly")
                         .font(.system(size: 16, weight: .semibold))
-                    Text("Supports .csv, .tsv, .json, .jsonl, .sqlite, and .db")
+                    Text("Supports .csv, .tsv, .json, .jsonl, .parquet, .xlsx, .sqlite, and .db")
                         .font(.system(size: 12))
                         .foregroundStyle(.secondary)
                 }
@@ -177,7 +177,7 @@ public struct WorkspaceView: View {
                         Task { await exportConnectionsToFile() }
                     }
                     Divider()
-                    Button("Open Local CSV / JSON / SQLite File…") {
+                    Button("Open Local CSV / Excel / Parquet / JSON / SQLite File…") {
                         let panel = NSOpenPanel()
                         panel.canChooseFiles = true
                         panel.allowsMultipleSelection = false
@@ -263,11 +263,17 @@ public struct WorkspaceView: View {
                     Button("Query Profiler & A/B Benchmark…") {
                         state.showBenchmarkSheet = true
                     }
+                    Button("Schema Documentation (Markdown / HTML)…") {
+                        state.showSchemaDocsSheet = true
+                    }
                     Button("Database Audit Trail…") {
                         state.showAuditLogSheet = true
                     }
                     Button("MCP Server & CLI Setup…") {
                         state.showMCPSettingsSheet = true
+                    }
+                    Button("Workspace Preferences (⌘,)…") {
+                        state.showSettingsSheet = true
                     }
                     Button("Command Palette (⌘K)") {
                         state.showCommandPalette = true
@@ -376,6 +382,42 @@ public struct WorkspaceView: View {
         }
         .sheet(isPresented: $state.showAuditLogSheet) {
             AuditLogSheet(state: state)
+        }
+        .sheet(isPresented: $state.showSchemaDocsSheet) {
+            SchemaDocsSheet(state: state)
+        }
+        .sheet(isPresented: $state.showSettingsSheet) {
+            WorkspaceSettingsSheet(state: state)
+        }
+        .sheet(isPresented: Binding(
+            get: { state.pendingTableClone != nil },
+            set: { if !$0 { state.pendingTableClone = nil } }
+        )) {
+            if let op = state.pendingTableClone {
+                TableCloneRenameSheet(
+                    state: state,
+                    action: op.action,
+                    connectionId: op.connectionId,
+                    database: op.database,
+                    schema: op.schema,
+                    sourceTable: op.table,
+                    onDone: { state.pendingTableClone = nil }
+                )
+            }
+        }
+        .sheet(isPresented: Binding(
+            get: { state.createTableTarget != nil },
+            set: { if !$0 { state.createTableTarget = nil } }
+        )) {
+            if let target = state.createTableTarget {
+                CreateTableSheet(
+                    state: state,
+                    connectionId: target.connectionId,
+                    database: target.database,
+                    schema: target.schema,
+                    onDone: { state.createTableTarget = nil }
+                )
+            }
         }
         .sheet(isPresented: Binding(
             get: { state.pendingQueryParams != nil },
@@ -668,6 +710,7 @@ private struct TabContentView: View {
 private struct QueryConsolePane: View {
     @Bindable var state: AppState
     @Bindable var tab: WorkspaceTab
+    @LocalState private var showLintPopover: Bool = false
 
     var body: some View {
         VStack(spacing: 8) {
@@ -801,6 +844,49 @@ private struct QueryConsolePane: View {
                                 .glassEffect(.regular.tint(TawonTheme.prodRed.opacity(0.2)).interactive(), in: .capsule)
                             }
                         }
+
+                        // Live SQL Linter pill
+                        if !tab.lintIssues.isEmpty {
+                            let hasErr = tab.lintIssues.contains { $0.severity == "error" }
+                            let pillTint = hasErr ? TawonTheme.prodRed : TawonTheme.warningAmber
+                            Button {
+                                showLintPopover.toggle()
+                            } label: {
+                                HStack(spacing: 4) {
+                                    Image(systemName: hasErr ? "xmark.octagon.fill" : "exclamationmark.triangle.fill")
+                                        .font(.system(size: 10))
+                                    Text("\(tab.lintIssues.count)")
+                                        .font(.system(size: 11, weight: .semibold, design: .monospaced))
+                                }
+                                .foregroundStyle(pillTint)
+                                .padding(.horizontal, 8)
+                                .frame(height: 28)
+                            }
+                            .buttonStyle(.plain)
+                            .glassEffect(.regular.tint(pillTint.opacity(0.2)).interactive(), in: .capsule)
+                            .help("SQL Linter Diagnostics")
+                            .popover(isPresented: $showLintPopover) {
+                                VStack(alignment: .leading, spacing: 8) {
+                                    Text("SQL Linter (\(tab.lintIssues.count))")
+                                        .font(.headline)
+                                    ForEach(tab.lintIssues) { issue in
+                                        HStack(alignment: .top, spacing: 6) {
+                                            Image(systemName: issue.severity == "error" ? "xmark.octagon.fill" : (issue.severity == "warning" ? "exclamationmark.triangle.fill" : "info.circle.fill"))
+                                                .foregroundStyle(issue.severity == "error" ? TawonTheme.prodRed : (issue.severity == "warning" ? TawonTheme.warningAmber : TawonTheme.explainCyan))
+                                            VStack(alignment: .leading, spacing: 2) {
+                                                Text("Line \(issue.line) • \(issue.code)")
+                                                    .font(.system(size: 10.5, weight: .semibold, design: .monospaced))
+                                                    .foregroundStyle(.secondary)
+                                                Text(issue.message)
+                                                    .font(.system(size: 12))
+                                            }
+                                        }
+                                    }
+                                }
+                                .padding(12)
+                                .frame(width: 340)
+                            }
+                        }
                     }
                 }
 
@@ -900,6 +986,7 @@ private struct QueryConsolePane: View {
                                 }
                             ),
                             catalog: tab.connectionId.flatMap { state.completionCatalogByConn[$0] },
+                            fontSize: CGFloat(state.workspaceSettings.editorFontSize),
                             onExecute: { sql in
                                 Task { await state.executeActiveStatement(in: tab, sqlOverride: sql) }
                             }
@@ -921,6 +1008,7 @@ private struct QueryConsolePane: View {
                             }
                         ),
                         catalog: tab.connectionId.flatMap { state.completionCatalogByConn[$0] },
+                        fontSize: CGFloat(state.workspaceSettings.editorFontSize),
                         onExecute: { sql in
                             Task { await state.executeActiveStatement(in: tab, sqlOverride: sql) }
                         }
@@ -933,6 +1021,12 @@ private struct QueryConsolePane: View {
                 RoundedRectangle(cornerRadius: 14, style: .continuous)
                     .strokeBorder(TawonTheme.cardStroke, lineWidth: 0.75)
             )
+        }
+        .task(id: tab.sqlText) {
+            try? await Task.sleep(for: .milliseconds(350))
+            if !Task.isCancelled {
+                await state.lintSQL(in: tab)
+            }
         }
     }
 
@@ -1084,6 +1178,7 @@ private struct ResultAreaView: View {
     let showCloseResultButton: Bool
     @LocalState private var showAddRowSheet: Bool = false
     @LocalState private var showChartMode: Bool = false
+    @LocalState private var showResultDiffSheet: Bool = false
 
     var body: some View {
         VStack(spacing: 0) {
@@ -1223,6 +1318,7 @@ private struct ResultAreaView: View {
                                     result: res,
                                     stagedEdits: tab.stagedEdits,
                                     stagedDeletes: tab.stagedDeletes,
+                                    relations: tab.tableRelations,
                                     onSelectCell: { r, c in tab.selectedCell = (r, c) },
                                     onEditCell: { r, c, colName, newVal in
                                         tab.stageEdit(row: r, col: c, columnName: colName, newValue: newVal)
@@ -1240,6 +1336,9 @@ private struct ResultAreaView: View {
                                             tab.pageOffset = 0
                                             Task { await state.reloadTableData(for: tab) }
                                         }
+                                    },
+                                    onJumpRelation: { link, valLiteral in
+                                        Task { await state.jumpToRelatedRows(from: tab, link: link, valueLiteral: valLiteral) }
                                     }
                                 )
                             }
@@ -1270,6 +1369,25 @@ private struct ResultAreaView: View {
                                     .buttonStyle(.glass)
                                     .controlSize(.mini)
                                 }
+                                Button {
+                                    tab.pinnedBaselineResult = res
+                                    state.statusMessage = "Pinned baseline (\(res.rowCount) rows) for Result Diff"
+                                } label: {
+                                    Label(tab.pinnedBaselineResult == nil ? "Pin Baseline" : "Re-Pin", systemImage: "pin")
+                                        .font(.system(size: 11, weight: .medium))
+                                }
+                                .buttonStyle(.glass)
+                                .controlSize(.mini)
+                                if tab.pinnedBaselineResult != nil {
+                                    Button {
+                                        showResultDiffSheet = true
+                                    } label: {
+                                        Label("Diff vs Baseline", systemImage: "arrow.left.arrow.right.square")
+                                            .font(.system(size: 11, weight: .medium))
+                                    }
+                                    .buttonStyle(.glass)
+                                    .controlSize(.mini)
+                                }
                                 Spacer()
                                 Menu {
                                     Section("Copy Current Grid to Clipboard") {
@@ -1281,6 +1399,7 @@ private struct ResultAreaView: View {
                                     Divider()
                                     Section("Export Full Result to File (up to 50k rows)") {
                                         Button("Export CSV (.csv)…") { exportStreaming(res, format: "csv", ext: "csv") }
+                                        Button("Export Excel (.xlsx)…") { exportStreaming(res, format: "xlsx", ext: "xlsx") }
                                         Button("Export JSON (.json)…") { exportStreaming(res, format: "json", ext: "json") }
                                         Button("Export NDJSON (.jsonl)…") { exportStreaming(res, format: "ndjson", ext: "jsonl") }
                                         Button("Export SQL INSERT (.sql)…") { exportStreaming(res, format: "sql", ext: "sql") }
@@ -1324,9 +1443,11 @@ private struct ResultAreaView: View {
                         if let sel = tab.selectedCell,
                            sel.row < res.rows.count,
                            sel.col < res.columns.count {
+                            let colCells = res.rows.compactMap { row in sel.col < row.count ? row[sel.col] : nil }
                             CellInspectorView(
                                 column: res.columns[sel.col],
                                 cell: res.rows[sel.row][sel.col],
+                                columnCells: colCells,
                                 onClose: { tab.selectedCell = nil }
                             )
                             .frame(minWidth: 220, idealWidth: 290, maxWidth: 460)
@@ -1373,6 +1494,11 @@ private struct ResultAreaView: View {
                 InsertRowSheet(columns: res.columns) { draft in
                     tab.stagedInserts.append(draft)
                 }
+            }
+        }
+        .sheet(isPresented: $showResultDiffSheet) {
+            if let base = tab.pinnedBaselineResult, let curr = tab.result {
+                ResultDiffSheet(baseline: base, current: curr)
             }
         }
     }
@@ -1710,36 +1836,76 @@ private struct SnippetsSheet: View {
             Divider()
 
             if state.savedQueries.isEmpty {
-                Text("No saved snippets yet. Save from above or click the bookmark button in any SQL console.")
+                Text("No saved snippets yet. Use Built-in Templates below or click the bookmark button in any SQL console.")
                     .foregroundStyle(.secondary)
-                    .font(.callout)
-                    .frame(maxWidth: .infinity, minHeight: 220)
-            } else {
-                List(state.savedQueries) { q in
-                    HStack {
-                        VStack(alignment: .leading, spacing: 3) {
-                            Text(q.name).font(.body.weight(.medium))
-                            Text(q.sql)
-                                .font(.system(size: 11.5, design: .monospaced))
-                                .foregroundStyle(.secondary)
-                                .lineLimit(2)
-                        }
-                        Spacer()
-                        Button("Open in Console") {
-                            let tab = state.openNewQueryTab(connection: state.connection(for: q.connectionId))
-                            tab.title = q.name
-                            tab.sqlText = q.sql
-                            dismiss()
-                        }
-                        .buttonStyle(.glass)
-                        .controlSize(.small)
-                    }
-                    .padding(.vertical, 3)
-                }
-                .frame(height: 280)
+                    .font(.caption)
+                    .padding(10)
             }
+
+            List {
+                if !state.savedQueries.isEmpty {
+                    Section("Your Saved Snippets") {
+                        ForEach(state.savedQueries) { q in
+                            snippetRow(name: q.name, sql: q.sql, connectionId: q.connectionId)
+                        }
+                    }
+                }
+                Section("Built-in SQL Templates") {
+                    ForEach(builtInTemplates, id: \.name) { tmpl in
+                        snippetRow(name: tmpl.name, sql: tmpl.sql, connectionId: state.activeTab?.connectionId)
+                    }
+                }
+            }
+            .frame(height: 340)
         }
-        .frame(width: 600)
+        .frame(width: 640)
+    }
+
+    private func snippetRow(name: String, sql: String, connectionId: String?) -> some View {
+        HStack {
+            VStack(alignment: .leading, spacing: 3) {
+                Text(name).font(.body.weight(.medium))
+                Text(sql)
+                    .font(.system(size: 11, design: .monospaced))
+                    .foregroundStyle(.secondary)
+                    .lineLimit(2)
+            }
+            Spacer()
+            Button("Insert") {
+                if let active = state.activeTab, active.kind == .queryConsole {
+                    active.sqlText += (active.sqlText.hasSuffix("\n") || active.sqlText.isEmpty ? "" : "\n") + sql + "\n"
+                    active.isModified = true
+                } else {
+                    let tab = state.openNewQueryTab(connection: state.connection(for: connectionId))
+                    tab.title = name
+                    tab.sqlText = sql + "\n"
+                }
+                dismiss()
+            }
+            .buttonStyle(.glass)
+            .controlSize(.small)
+
+            Button("New Tab") {
+                let tab = state.openNewQueryTab(connection: state.connection(for: connectionId))
+                tab.title = name
+                tab.sqlText = sql + "\n"
+                dismiss()
+            }
+            .buttonStyle(.glass)
+            .controlSize(.small)
+        }
+        .padding(.vertical, 3)
+    }
+
+    private var builtInTemplates: [(name: String, sql: String)] {
+        [
+            ("Top-N Per Group (Window ROW_NUMBER)", "WITH ranked AS (\n  SELECT *, ROW_NUMBER() OVER (PARTITION BY group_col ORDER BY metric_col DESC) AS rn\n  FROM my_table\n)\nSELECT * FROM ranked WHERE rn <= 3;"),
+            ("Find Duplicate Rows", "SELECT col_name, COUNT(*) AS dup_count\nFROM my_table\nGROUP BY col_name\nHAVING COUNT(*) > 1\nORDER BY dup_count DESC;"),
+            ("Parameterized Lookup (:id)", "SELECT *\nFROM my_table\nWHERE id = :id\nLIMIT 50;"),
+            ("Conditional Pivot / Summary", "SELECT status,\n  COUNT(*) AS total,\n  SUM(CASE WHEN amount > 0 THEN amount ELSE 0 END) AS positive_sum\nFROM orders\nGROUP BY status;"),
+            ("PostgreSQL Largest Tables", "SELECT relname AS table_name, pg_size_pretty(pg_total_relation_size(relid)) AS total_size\nFROM pg_catalog.pg_statio_user_tables\nORDER BY pg_total_relation_size(relid) DESC\nLIMIT 25;"),
+            ("SQLite Schema Overview", "SELECT type, name, tbl_name, sql\nFROM sqlite_master\nWHERE name NOT LIKE 'sqlite_%'\nORDER BY type, name;"),
+        ]
     }
 }
 

@@ -7,7 +7,7 @@ public struct DataStudioSheet: View {
     @Environment(\.dismiss) private var dismiss
 
     enum StudioMode: String, CaseIterable, Identifiable {
-        case csvImport = "CSV Import"
+        case csvImport = "CSV / Excel Import"
         case dataTransfer = "Data Transfer"
         case dataCompare = "Data Compare"
         case sqlFile = "Run .sql File"
@@ -113,9 +113,9 @@ public struct DataStudioSheet: View {
 
     private var csvImportBody: some View {
         Form {
-            Section("CSV Source") {
+            Section("CSV or Excel (.xlsx) Source") {
                 HStack {
-                    TextField("CSV File Path", text: $csvPath, prompt: Text("/path/to/data.csv"))
+                    TextField("File Path", text: $csvPath, prompt: Text("/path/to/data.csv or .xlsx"))
                     Button("Browse…") {
                         let panel = NSOpenPanel()
                         panel.canChooseFiles = true
@@ -144,7 +144,7 @@ public struct DataStudioSheet: View {
                     Button {
                         Task { await runCSVImport() }
                     } label: {
-                        if isBusy { ProgressView().controlSize(.small) } else { Label("Import CSV", systemImage: "tray.and.arrow.down.fill") }
+                        if isBusy { ProgressView().controlSize(.small) } else { Label("Import CSV / Excel", systemImage: "tray.and.arrow.down.fill") }
                     }
                     .buttonStyle(.glassProminent)
                     .disabled(isBusy || csvPath.isEmpty || dstConnID.isEmpty || dstTable.isEmpty)

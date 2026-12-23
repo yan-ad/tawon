@@ -8,27 +8,33 @@ public struct NativeDataGridView: NSViewRepresentable {
     public let result: QueryResult
     public let stagedEdits: [String: StagedCellEdit]
     public let stagedDeletes: Set<Int>
+    public let relations: [TableRelationLink]
     public let onSelectCell: (Int, Int) -> Void
     public let onEditCell: (Int, Int, String, String?) -> Void
     public let onToggleDeleteRow: (Int) -> Void
     public let onQuickFilter: (String) -> Void
+    public let onJumpRelation: (TableRelationLink, String) -> Void
 
     public init(
         result: QueryResult,
         stagedEdits: [String: StagedCellEdit],
         stagedDeletes: Set<Int> = [],
+        relations: [TableRelationLink] = [],
         onSelectCell: @escaping (Int, Int) -> Void,
         onEditCell: @escaping (Int, Int, String, String?) -> Void,
         onToggleDeleteRow: @escaping (Int) -> Void = { _ in },
-        onQuickFilter: @escaping (String) -> Void = { _ in }
+        onQuickFilter: @escaping (String) -> Void = { _ in },
+        onJumpRelation: @escaping (TableRelationLink, String) -> Void = { _, _ in }
     ) {
         self.result = result
         self.stagedEdits = stagedEdits
         self.stagedDeletes = stagedDeletes
+        self.relations = relations
         self.onSelectCell = onSelectCell
         self.onEditCell = onEditCell
         self.onToggleDeleteRow = onToggleDeleteRow
         self.onQuickFilter = onQuickFilter
+        self.onJumpRelation = onJumpRelation
     }
 
     public func makeCoordinator() -> Coordinator {
@@ -127,6 +133,23 @@ public struct NativeDataGridView: NSViewRepresentable {
                     filterLike.target = self
                     menu.addItem(filterLike)
                 }
+
+                // Bidirectional Foreign-Key Row Jump items
+                if cell.kind != .null {
+                    let matchingLinks = parent.relations.filter { $0.localColumn.caseInsensitiveCompare(colName) == .orderedSame }
+                    if !matchingLinks.isEmpty {
+                        menu.addItem(.separator())
+                        for link in matchingLinks {
+                            let label = link.direction == "outgoing"
+                                ? "Jump to \(link.targetTable).\(link.targetColumn) = \(cell.display)"
+                                : "Find Referencing \(link.targetTable).\(link.targetColumn) = \(cell.display)"
+                            let jumpItem = NSMenuItem(title: label, action: #selector(ctxJumpRelation(_:)), keyEquivalent: "")
+                            jumpItem.target = self
+                            jumpItem.representedObject = (link, sqlLiteral(cell))
+                            menu.addItem(jumpItem)
+                        }
+                    }
+                }
                 menu.addItem(.separator())
             }
 
@@ -189,6 +212,12 @@ public struct NativeDataGridView: NSViewRepresentable {
             let colName = parent.result.columns[c].name
             let val = parent.result.rows[r][c].display.replacingOccurrences(of: "'", with: "''")
             parent.onQuickFilter("\(colName) LIKE '%\(val)%'")
+        }
+
+        @objc private func ctxJumpRelation(_ sender: NSMenuItem) {
+            if let pair = sender.representedObject as? (TableRelationLink, String) {
+                parent.onJumpRelation(pair.0, pair.1)
+            }
         }
 
         @objc private func ctxCopyRowJSON() {

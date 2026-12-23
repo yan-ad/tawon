@@ -348,6 +348,28 @@ private struct GlassConnectionRow: View {
                         }
                     }
                 }
+                if conn.readOnly != true {
+                    Button("Restore from .sql / .sql.gz Backup…") {
+                        let panel = NSOpenPanel()
+                        panel.canChooseFiles = true
+                        panel.allowsMultipleSelection = false
+                        if panel.runModal() == .OK, let url = panel.url {
+                            Task {
+                                _ = try? await state.restoreDatabase(RestoreDatabaseRequest(
+                                    connectionId: conn.id,
+                                    database: conn.database,
+                                    schema: nil,
+                                    filePath: url.path,
+                                    stopOnError: false
+                                ))
+                            }
+                        }
+                    }
+                }
+                Button("Generate Schema Documentation…") {
+                    state.selectedConnectionID = conn.id
+                    state.showSchemaDocsSheet = true
+                }
                 Divider()
                 if isConnected {
                     Button("New Query Console") { state.openNewQueryTab(connection: conn) }
@@ -456,6 +478,31 @@ private struct GlassDatabaseRow: View {
                 }
                 Button("Open ER Diagram") {
                     Task { await state.openERDiagramTab(connectionId: conn.id, database: db.name, schema: "") }
+                }
+                if conn.readOnly != true {
+                    Button("Create New Table…") {
+                        state.createTableTarget = (conn.id, db.name, "")
+                    }
+                    Button("Restore .sql / .sql.gz Backup…") {
+                        let panel = NSOpenPanel()
+                        panel.canChooseFiles = true
+                        panel.allowsMultipleSelection = false
+                        if panel.runModal() == .OK, let url = panel.url {
+                            Task {
+                                _ = try? await state.restoreDatabase(RestoreDatabaseRequest(
+                                    connectionId: conn.id,
+                                    database: db.name,
+                                    schema: nil,
+                                    filePath: url.path,
+                                    stopOnError: false
+                                ))
+                            }
+                        }
+                    }
+                }
+                Button("Generate Schema Documentation…") {
+                    state.selectedConnectionID = conn.id
+                    state.showSchemaDocsSheet = true
                 }
                 Button("Refresh") {
                     Task {
@@ -681,6 +728,13 @@ private struct GlassTableRow: View {
                             dryRun: false
                         ))
                     }
+                }
+                Divider()
+                Button("Duplicate Table…") {
+                    state.pendingTableClone = ("duplicate", conn.id, dbName, schemaName, table.name)
+                }
+                Button("Rename Table…") {
+                    state.pendingTableClone = ("rename", conn.id, dbName, schemaName, table.name)
                 }
                 Divider()
                 Button("Truncate Table…", role: .destructive) {

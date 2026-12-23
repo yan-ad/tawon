@@ -24,6 +24,13 @@ public struct TawonDesktopApp: App {
         .windowToolbarStyle(.unified(showsTitle: false))
         .defaultSize(width: 1280, height: 800)
         .commands {
+            CommandGroup(replacing: .appSettings) {
+                Button("Settings…") {
+                    state.showSettingsSheet = true
+                }
+                .keyboardShortcut(",", modifiers: .command)
+            }
+
             CommandGroup(replacing: .newItem) {
                 Button("New Query Console") {
                     state.openNewQueryTab()
