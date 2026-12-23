@@ -1087,3 +1087,79 @@ public struct RedisCommandResult: Codable, Sendable {
     public let output: String
     public let durationMs: Int64
 }
+
+public struct RedisPubSubMessage: Codable, Sendable, Identifiable, Hashable {
+    public let channel: String
+    public let payload: String
+    public let receivedAt: String
+    public var id: String { "\(receivedAt)|\(channel)|\(payload)" }
+}
+
+public struct TaskEntry: Codable, Sendable, Identifiable, Hashable {
+    public let id: String
+    public let kind: String
+    public let title: String
+    public let connectionId: String?
+    public let status: String
+    public let progress: Int
+    public let summary: String?
+    public let outputPath: String?
+    public let error: String?
+    public let durationMs: Int64
+    public let startedAt: String
+    public let completedAt: String?
+}
+
+public struct BackupSchedule: Codable, Sendable, Identifiable, Hashable {
+    public var id: String
+    public var name: String
+    public var connectionId: String
+    public var database: String?
+    public var schema: String?
+    public var outputDir: String
+    public var intervalMinutes: Int
+    public var retentionCount: Int
+    public var gzip: Bool
+    public var includeDdl: Bool
+    public var includeData: Bool
+    public var enabled: Bool
+    public var lastRunAt: String?
+    public var lastStatus: String?
+    public var lastOutputPath: String?
+    public var lastError: String?
+}
+
+public struct SQLFileEntry: Codable, Sendable, Identifiable, Hashable {
+    public let path: String
+    public let relativePath: String
+    public let sizeBytes: Int64
+    public let modifiedAt: String
+    public var id: String { path }
+}
+
+public struct SQLFolderBatchRequest: Codable, Sendable {
+    public let connectionId: String
+    public let database: String?
+    public let schema: String?
+    public let filePaths: [String]
+    public let stopOnError: Bool
+}
+
+public struct SQLFolderFileResult: Codable, Sendable, Identifiable, Hashable {
+    public let filePath: String
+    public let fileName: String
+    public let ok: Bool
+    public let executedStatements: Int
+    public let durationMs: Int64
+    public let error: String?
+    public var id: String { filePath }
+}
+
+public struct SQLFolderBatchResult: Codable, Sendable {
+    public let totalFiles: Int
+    public let succeededFiles: Int
+    public let failedFiles: Int
+    public let totalStatements: Int
+    public let durationMs: Int64
+    public let files: [SQLFolderFileResult]
+}

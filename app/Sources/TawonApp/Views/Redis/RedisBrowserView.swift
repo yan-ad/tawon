@@ -17,8 +17,14 @@ public struct RedisBrowserView: View {
     @LocalState private var newKeyTTL: String = "-1"
     @LocalState private var errorMessage: String?
     @LocalState private var consoleMode: Bool = false
+    @LocalState private var pubSubMode: Bool = false
     @LocalState private var consoleCommand: String = ""
     @LocalState private var consoleHistory: [(cmd: String, output: String, durationMs: Int64, isError: Bool)] = []
+    @LocalState private var pubSubChannels: [String] = []
+    @LocalState private var pubSubChannelInput: String = "events"
+    @LocalState private var pubSubPayloadInput: String = "{\"event\":\"ping\"}"
+    @LocalState private var pubSubMessages: [RedisPubSubMessage] = []
+    @LocalState private var isPollingPubSub: Bool = false
 
     public init(state: AppState, tab: WorkspaceTab) {
         self.state = state
@@ -43,6 +49,7 @@ public struct RedisBrowserView: View {
                     HStack(spacing: 6) {
                         Button {
                             consoleMode.toggle()
+                            if consoleMode { pubSubMode = false }
                         } label: {
                             Label(consoleMode ? "Key Browser" : "Console", systemImage: consoleMode ? "key" : "terminal")
                                 .font(.system(size: 11.5, weight: .medium))
@@ -51,6 +58,21 @@ public struct RedisBrowserView: View {
                         }
                         .buttonStyle(.plain)
                         .glassEffect(.regular.tint(consoleMode ? TawonTheme.accentBlue.opacity(0.25) : Color.clear).interactive(), in: .capsule)
+
+                        Button {
+                            pubSubMode.toggle()
+                            if pubSubMode {
+                                consoleMode = false
+                                Task { await refreshPubSubChannels() }
+                            }
+                        } label: {
+                            Label("Pub/Sub", systemImage: "antenna.radiowaves.left.and.right")
+                                .font(.system(size: 11.5, weight: .medium))
+                                .padding(.horizontal, 10)
+                                .frame(height: 28)
+                        }
+                        .buttonStyle(.plain)
+                        .glassEffect(.regular.tint(pubSubMode ? TawonTheme.explainCyan.opacity(0.25) : Color.clear).interactive(), in: .capsule)
 
                         Button {
                             Task { await scan() }
@@ -82,6 +104,8 @@ public struct RedisBrowserView: View {
 
             if consoleMode {
                 redisConsoleView
+            } else if pubSubMode {
+                redisPubSubView
             } else {
             HSplitView {
                 // Left: Key list
@@ -229,6 +253,158 @@ public struct RedisBrowserView: View {
             }
             .padding(16)
             .frame(width: 420, height: 260)
+        }
+    }
+
+    private var redisPubSubView: some View {
+        HSplitView {
+            // Left: Active Channels & Publish Box
+            VStack(alignment: .leading, spacing: 10) {
+                HStack {
+                    Text("ACTIVE CHANNELS (\(pubSubChannels.count))")
+                        .font(.system(size: 10.5, weight: .bold))
+                        .foregroundStyle(.secondary)
+                    Spacer()
+                    Button {
+                        Task { await refreshPubSubChannels() }
+                    } label: {
+                        Image(systemName: "arrow.clockwise").font(.caption)
+                    }
+                    .buttonStyle(.plain)
+                }
+
+                List(pubSubChannels, id: \.self) { ch in
+                    HStack {
+                        Image(systemName: "dot.radiowaves.left.and.right")
+                            .font(.caption)
+                            .foregroundStyle(TawonTheme.explainCyan)
+                        Text(ch).font(.system(size: 12, design: .monospaced))
+                    }
+                    .contentShape(Rectangle())
+                    .onTapGesture { pubSubChannelInput = ch }
+                }
+                .frame(minHeight: 120)
+
+                Divider()
+
+                Text("PUBLISH MESSAGE")
+                    .font(.system(size: 10.5, weight: .bold))
+                    .foregroundStyle(.secondary)
+                TextField("Channel", text: $pubSubChannelInput)
+                    .textFieldStyle(.roundedBorder)
+                    .font(.system(size: 12, design: .monospaced))
+                TextEditor(text: $pubSubPayloadInput)
+                    .font(.system(size: 12, design: .monospaced))
+                    .frame(height: 76)
+                    .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(TawonTheme.cardStroke))
+                HStack {
+                    Button {
+                        Task { await pollPubSubChannel() }
+                    } label: {
+                        if isPollingPubSub {
+                            ProgressView().controlSize(.mini)
+                        } else {
+                            Label("Listen (2s)", systemImage: "ear")
+                        }
+                    }
+                    .buttonStyle(.glass)
+                    .disabled(isPollingPubSub || pubSubChannelInput.trimmingCharacters(in: .whitespaces).isEmpty)
+
+                    Spacer()
+
+                    Button("Publish") {
+                        Task { await publishMessage() }
+                    }
+                    .buttonStyle(.glassProminent)
+                    .disabled(pubSubChannelInput.trimmingCharacters(in: .whitespaces).isEmpty)
+                }
+            }
+            .padding(12)
+            .frame(minWidth: 260, idealWidth: 300)
+
+            // Right: Captured Messages
+            VStack(alignment: .leading, spacing: 0) {
+                HStack {
+                    Text("CAPTURED MESSAGES (\(pubSubMessages.count))")
+                        .font(.system(size: 10.5, weight: .bold))
+                        .foregroundStyle(.secondary)
+                    Spacer()
+                    if !pubSubMessages.isEmpty {
+                        Button("Clear") { pubSubMessages.removeAll() }
+                            .buttonStyle(.plain).font(.caption).foregroundStyle(.secondary)
+                    }
+                }
+                .padding(10)
+                .background(.bar)
+                Divider()
+
+                if pubSubMessages.isEmpty {
+                    Text("Click \"Listen (2s)\" to capture live messages published to \"\(pubSubChannelInput)\".")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                } else {
+                    List(pubSubMessages) { msg in
+                        VStack(alignment: .leading, spacing: 3) {
+                            HStack {
+                                Text(msg.channel)
+                                    .font(.system(size: 11.5, weight: .semibold, design: .monospaced))
+                                    .foregroundStyle(TawonTheme.explainCyan)
+                                Spacer()
+                                Text(msg.receivedAt)
+                                    .font(.system(size: 9.5, design: .monospaced))
+                                    .foregroundStyle(.tertiary)
+                            }
+                            Text(msg.payload)
+                                .font(.system(size: 11.5, design: .monospaced))
+                                .textSelection(.enabled)
+                        }
+                        .padding(.vertical, 3)
+                    }
+                }
+            }
+            .frame(minWidth: 340)
+        }
+        .background(TawonTheme.canvasBg, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(TawonTheme.cardStroke, lineWidth: 0.75))
+    }
+
+    private func refreshPubSubChannels() async {
+        guard let cid = tab.connectionId else { return }
+        do {
+            pubSubChannels = try await state.redisListChannels(connectionId: cid, pattern: "*")
+            errorMessage = nil
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    private func pollPubSubChannel() async {
+        guard let cid = tab.connectionId else { return }
+        let ch = pubSubChannelInput.trimmingCharacters(in: .whitespaces)
+        guard !ch.isEmpty else { return }
+        isPollingPubSub = true
+        defer { isPollingPubSub = false }
+        do {
+            let received = try await state.redisPollPubSub(connectionId: cid, channels: [ch], durationMs: 2000)
+            pubSubMessages.insert(contentsOf: received, at: 0)
+            state.statusMessage = "Captured \(received.count) message(s) on \(ch)"
+            errorMessage = nil
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    private func publishMessage() async {
+        guard let cid = tab.connectionId else { return }
+        let ch = pubSubChannelInput.trimmingCharacters(in: .whitespaces)
+        guard !ch.isEmpty else { return }
+        do {
+            let receivers = try await state.redisPublish(connectionId: cid, channel: ch, payload: pubSubPayloadInput)
+            state.statusMessage = "Published to \(ch) (\(receivers) subscriber(s))"
+            errorMessage = nil
+        } catch {
+            errorMessage = error.localizedDescription
         }
     }
 

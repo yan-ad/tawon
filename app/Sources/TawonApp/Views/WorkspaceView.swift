@@ -290,6 +290,12 @@ public struct WorkspaceView: View {
                         state.vaultSheetInitialVaultTab = true
                         state.showVaultImportSheet = true
                     }
+                    Button("Scheduled Backups & Task History…") {
+                        state.showBackupTasksSheet = true
+                    }
+                    Button("Run Local .sql Folder Batch…") {
+                        state.showSQLFolderSheet = true
+                    }
                     Button("Command Palette (⌘K)") {
                         state.showCommandPalette = true
                     }
@@ -409,6 +415,12 @@ public struct WorkspaceView: View {
         }
         .sheet(isPresented: $state.showVaultImportSheet) {
             VaultAndImportSheet(state: state, initialVaultTab: state.vaultSheetInitialVaultTab)
+        }
+        .sheet(isPresented: $state.showBackupTasksSheet) {
+            BackupAndTasksSheet(state: state)
+        }
+        .sheet(isPresented: $state.showSQLFolderSheet) {
+            SQLFolderRunnerSheet(state: state)
         }
         .sheet(isPresented: Binding(
             get: { state.pendingNamespaceDDL != nil },

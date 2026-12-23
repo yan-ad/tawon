@@ -1203,6 +1203,134 @@ func (s *Server) dispatch(ctx context.Context, req Request) Response {
 		}
 		return ok(res)
 
+	case "tasks.list":
+		var p struct {
+			Limit int `json:"limit"`
+		}
+		_ = json.Unmarshal(req.Params, &p)
+		res, err := s.svc.ListTaskHistory(ctx, p.Limit)
+		if err != nil {
+			return mapErr(err)
+		}
+		return ok(res)
+
+	case "tasks.clear":
+		if err := s.svc.ClearTaskHistory(ctx); err != nil {
+			return mapErr(err)
+		}
+		return ok(map[string]bool{"cleared": true})
+
+	case "backup.listSchedules":
+		res, err := s.svc.ListBackupSchedules(ctx)
+		if err != nil {
+			return mapErr(err)
+		}
+		return ok(res)
+
+	case "backup.saveSchedule":
+		var sched types.BackupSchedule
+		if err := json.Unmarshal(req.Params, &sched); err != nil {
+			return fail(CodeInvalidParams, err)
+		}
+		saved, err := s.svc.SaveBackupSchedule(ctx, sched)
+		if err != nil {
+			return mapErr(err)
+		}
+		return ok(saved)
+
+	case "backup.deleteSchedule":
+		var p struct {
+			ID string `json:"id"`
+		}
+		if err := json.Unmarshal(req.Params, &p); err != nil {
+			return fail(CodeInvalidParams, err)
+		}
+		if err := s.svc.DeleteBackupSchedule(ctx, p.ID); err != nil {
+			return mapErr(err)
+		}
+		return ok(map[string]bool{"deleted": true})
+
+	case "backup.runScheduleNow":
+		var p struct {
+			ID string `json:"id"`
+		}
+		if err := json.Unmarshal(req.Params, &p); err != nil {
+			return fail(CodeInvalidParams, err)
+		}
+		res, err := s.svc.RunBackupScheduleNow(ctx, p.ID)
+		if err != nil {
+			return mapErr(err)
+		}
+		return ok(res)
+
+	case "sqlfolder.list":
+		var p struct {
+			DirPath string `json:"dirPath"`
+		}
+		if err := json.Unmarshal(req.Params, &p); err != nil {
+			return fail(CodeInvalidParams, err)
+		}
+		res, err := s.svc.ListSQLFiles(p.DirPath)
+		if err != nil {
+			return mapErr(err)
+		}
+		return ok(res)
+
+	case "sqlfolder.runBatch":
+		var bReq types.SQLFolderBatchRequest
+		if err := json.Unmarshal(req.Params, &bReq); err != nil {
+			return fail(CodeInvalidParams, err)
+		}
+		res, err := s.svc.RunSQLFolderBatch(ctx, bReq)
+		if err != nil {
+			return mapErr(err)
+		}
+		return ok(res)
+
+	case "redis.publish":
+		var p struct {
+			ConnectionID string `json:"connectionId"`
+			Channel      string `json:"channel"`
+			Payload      string `json:"payload"`
+		}
+		if err := json.Unmarshal(req.Params, &p); err != nil {
+			return fail(CodeInvalidParams, err)
+		}
+		receivers, err := s.svc.RedisPublish(ctx, p.ConnectionID, p.Channel, p.Payload)
+		if err != nil {
+			return mapErr(err)
+		}
+		return ok(map[string]int64{"receivers": receivers})
+
+	case "redis.channels":
+		var p struct {
+			ConnectionID string `json:"connectionId"`
+			Pattern      string `json:"pattern"`
+		}
+		if err := json.Unmarshal(req.Params, &p); err != nil {
+			return fail(CodeInvalidParams, err)
+		}
+		chans, err := s.svc.RedisListChannels(ctx, p.ConnectionID, p.Pattern)
+		if err != nil {
+			return mapErr(err)
+		}
+		return ok(chans)
+
+	case "redis.pollPubSub":
+		var p struct {
+			ConnectionID string   `json:"connectionId"`
+			Channels     []string `json:"channels"`
+			DurationMs   int      `json:"durationMs"`
+		}
+		if err := json.Unmarshal(req.Params, &p); err != nil {
+			return fail(CodeInvalidParams, err)
+		}
+		msgs, err := s.svc.RedisPollPubSub(ctx, p.ConnectionID, p.Channels, p.DurationMs)
+		if err != nil {
+			return mapErr(err)
+		}
+		return ok(msgs)
+
 	default:
 		return fail(CodeMethodNotFound, fmt.Errorf("method %q not found", req.Method))
 	}

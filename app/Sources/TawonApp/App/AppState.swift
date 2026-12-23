@@ -145,10 +145,14 @@ public final class AppState {
     public var showLineageSheet: Bool = false
     public var showVaultImportSheet: Bool = false
     public var vaultSheetInitialVaultTab: Bool = false
+    public var showBackupTasksSheet: Bool = false
+    public var showSQLFolderSheet: Bool = false
     public var lineageSQL: String = ""
     public var workspaceSettings: WorkspaceSettings = .default
     public var pinnedItems: [PinnedItem] = []
     public var sshConfigHosts: [SSHConfigHost] = []
+    public var taskEntries: [TaskEntry] = []
+    public var backupSchedules: [BackupSchedule] = []
     public var createTableTarget: (connectionId: String, database: String, schema: String)?
     public var pendingTableClone: (action: String, connectionId: String, database: String, schema: String, table: String)?
     public var pendingNamespaceDDL: (action: String, connectionId: String, database: String, schema: String)?
@@ -1711,6 +1715,85 @@ public final class AppState {
             statusMessage = "Invalid tawon:// link: \(error.localizedDescription)"
         }
     }
+
+    // MARK: - Scheduled Backups, Task History, SQL Folder Batch & Redis Pub/Sub (Phase 11b)
+
+    public func refreshTaskHistory(limit: Int = 100) async {
+        guard let rpc else { return }
+        if let list: [TaskEntry] = try? await rpc.call(method: "tasks.list", params: LimitOnlyParams(limit: limit)) {
+            self.taskEntries = list
+        }
+    }
+
+    public func clearTaskHistory() async {
+        guard let rpc else { return }
+        let _: ClearedResponse? = try? await rpc.callVoidParams(method: "tasks.clear")
+        await refreshTaskHistory()
+    }
+
+    public func refreshBackupSchedules() async {
+        guard let rpc else { return }
+        if let list: [BackupSchedule] = try? await rpc.callVoidParams(method: "backup.listSchedules") {
+            self.backupSchedules = list
+        }
+    }
+
+    public func saveBackupSchedule(_ sched: BackupSchedule) async throws -> BackupSchedule {
+        guard let rpc else { throw NSError(domain: "Tawon", code: 1, userInfo: [NSLocalizedDescriptionKey: "Engine not running"]) }
+        let saved: BackupSchedule = try await rpc.call(method: "backup.saveSchedule", params: sched)
+        await refreshBackupSchedules()
+        return saved
+    }
+
+    public func deleteBackupSchedule(id: String) async {
+        guard let rpc else { return }
+        let _: DeleteResponse? = try? await rpc.call(method: "backup.deleteSchedule", params: IDParam(id: id))
+        await refreshBackupSchedules()
+    }
+
+    public func runBackupScheduleNow(id: String) async throws -> DumpDatabaseResult {
+        guard let rpc else { throw NSError(domain: "Tawon", code: 1, userInfo: [NSLocalizedDescriptionKey: "Engine not running"]) }
+        let res: DumpDatabaseResult = try await rpc.call(method: "backup.runScheduleNow", params: IDParam(id: id))
+        await refreshBackupSchedules()
+        await refreshTaskHistory()
+        statusMessage = "Backup completed: \(res.tableCount) tables (\(res.rowCount) rows)"
+        return res
+    }
+
+    public func listSQLFiles(dirPath: String) async throws -> [SQLFileEntry] {
+        guard let rpc else { throw NSError(domain: "Tawon", code: 1, userInfo: [NSLocalizedDescriptionKey: "Engine not running"]) }
+        return try await rpc.call(method: "sqlfolder.list", params: DirPathParams(dirPath: dirPath))
+    }
+
+    public func runSQLFolderBatch(_ req: SQLFolderBatchRequest) async throws -> SQLFolderBatchResult {
+        guard let rpc else { throw NSError(domain: "Tawon", code: 1, userInfo: [NSLocalizedDescriptionKey: "Engine not running"]) }
+        let res: SQLFolderBatchResult = try await rpc.call(method: "sqlfolder.runBatch", params: req)
+        await refreshTaskHistory()
+        statusMessage = "SQL folder batch: \(res.succeededFiles)/\(res.totalFiles) files succeeded"
+        return res
+    }
+
+    public func redisPublish(connectionId: String, channel: String, payload: String) async throws -> Int64 {
+        guard let rpc else { throw NSError(domain: "Tawon", code: 1, userInfo: [NSLocalizedDescriptionKey: "Engine not running"]) }
+        let res: RedisPublishResponse = try await rpc.call(
+            method: "redis.publish",
+            params: RedisPublishParams(connectionId: connectionId, channel: channel, payload: payload)
+        )
+        return res.receivers
+    }
+
+    public func redisListChannels(connectionId: String, pattern: String = "*") async throws -> [String] {
+        guard let rpc else { throw NSError(domain: "Tawon", code: 1, userInfo: [NSLocalizedDescriptionKey: "Engine not running"]) }
+        return try await rpc.call(method: "redis.channels", params: RedisChannelsParams(connectionId: connectionId, pattern: pattern))
+    }
+
+    public func redisPollPubSub(connectionId: String, channels: [String], durationMs: Int = 2000) async throws -> [RedisPubSubMessage] {
+        guard let rpc else { throw NSError(domain: "Tawon", code: 1, userInfo: [NSLocalizedDescriptionKey: "Engine not running"]) }
+        return try await rpc.call(
+            method: "redis.pollPubSub",
+            params: RedisPollPubSubParams(connectionId: connectionId, channels: channels, durationMs: durationMs)
+        )
+    }
 }
 
 // MARK: - Internal RPC Param/Response Helpers
@@ -1807,3 +1890,10 @@ private struct MongoAggregateParams: Encodable, Sendable {
     let pipelineJson: String
     let limit: Int64
 }
+private struct LimitOnlyParams: Encodable, Sendable { let limit: Int }
+private struct ClearedResponse: Decodable, Sendable { let cleared: Bool }
+private struct DirPathParams: Encodable, Sendable { let dirPath: String }
+private struct RedisPublishParams: Encodable, Sendable { let connectionId: String; let channel: String; let payload: String }
+private struct RedisPublishResponse: Decodable, Sendable { let receivers: Int64 }
+private struct RedisChannelsParams: Encodable, Sendable { let connectionId: String; let pattern: String }
+private struct RedisPollPubSubParams: Encodable, Sendable { let connectionId: String; let channels: [String]; let durationMs: Int }

@@ -49,6 +49,9 @@ type RedisSession interface {
 	SetKeyTTL(ctx context.Context, key string, ttlSeconds int64) error
 	DeleteKey(ctx context.Context, key string) error
 	RunCommand(ctx context.Context, commandLine string) (*types.RedisCommandResult, error)
+	PublishMessage(ctx context.Context, channel, payload string) (int64, error)
+	ListPubSubChannels(ctx context.Context, pattern string) ([]string, error)
+	PollPubSub(ctx context.Context, channels []string, durationMs int) ([]types.RedisPubSubMessage, error)
 }
 
 // MonitorSession is an optional interface for live server metrics and active process inspection/kill.

@@ -1015,5 +1015,85 @@ type RedisCommandResult struct {
 	DurationMs int64  `json:"durationMs"`
 }
 
+// RedisPubSubMessage captures one message observed on a Redis Pub/Sub channel.
+type RedisPubSubMessage struct {
+	Channel    string `json:"channel"`
+	Payload    string `json:"payload"`
+	ReceivedAt string `json:"receivedAt"`
+}
+
+// TaskEntry records a background or batch data operation in persistent task_history.
+type TaskEntry struct {
+	ID           string    `json:"id"`
+	Kind         string    `json:"kind"` // "backup_schedule" | "dump" | "restore" | "sql_folder" | "export" | "import"
+	Title        string    `json:"title"`
+	ConnectionID string    `json:"connectionId,omitempty"`
+	Status       string    `json:"status"` // "running" | "completed" | "failed"
+	Progress     int       `json:"progress"`
+	Summary      string    `json:"summary,omitempty"`
+	OutputPath   string    `json:"outputPath,omitempty"`
+	Error        string    `json:"error,omitempty"`
+	DurationMs   int64     `json:"durationMs"`
+	StartedAt    time.Time `json:"startedAt"`
+	CompletedAt  time.Time `json:"completedAt,omitempty"`
+}
+
+// BackupSchedule configures a local recurring database backup with automatic retention pruning.
+type BackupSchedule struct {
+	ID              string    `json:"id"`
+	Name            string    `json:"name"`
+	ConnectionID    string    `json:"connectionId"`
+	Database        string    `json:"database,omitempty"`
+	Schema          string    `json:"schema,omitempty"`
+	OutputDir       string    `json:"outputDir"`
+	IntervalMinutes int       `json:"intervalMinutes"`
+	RetentionCount  int       `json:"retentionCount"`
+	Gzip            bool      `json:"gzip"`
+	IncludeDDL      bool      `json:"includeDdl"`
+	IncludeData     bool      `json:"includeData"`
+	Enabled         bool      `json:"enabled"`
+	LastRunAt       time.Time `json:"lastRunAt,omitempty"`
+	LastStatus      string    `json:"lastStatus,omitempty"`
+	LastOutputPath  string    `json:"lastOutputPath,omitempty"`
+	LastError       string    `json:"lastError,omitempty"`
+}
+
+// SQLFileEntry describes one .sql script discovered inside a local project directory.
+type SQLFileEntry struct {
+	Path         string `json:"path"`
+	RelativePath string `json:"relativePath"`
+	SizeBytes    int64  `json:"sizeBytes"`
+	ModifiedAt   string `json:"modifiedAt"`
+}
+
+// SQLFolderBatchRequest executes an ordered list of local .sql files against a target database.
+type SQLFolderBatchRequest struct {
+	ConnectionID string   `json:"connectionId"`
+	Database     string   `json:"database,omitempty"`
+	Schema       string   `json:"schema,omitempty"`
+	FilePaths    []string `json:"filePaths"`
+	StopOnError  bool     `json:"stopOnError"`
+}
+
+// SQLFolderFileResult summarizes execution of one .sql file in a batch.
+type SQLFolderFileResult struct {
+	FilePath           string `json:"filePath"`
+	FileName           string `json:"fileName"`
+	OK                 bool   `json:"ok"`
+	ExecutedStatements int    `json:"executedStatements"`
+	DurationMs         int64  `json:"durationMs"`
+	Error              string `json:"error,omitempty"`
+}
+
+// SQLFolderBatchResult summarizes a multi-file .sql folder execution run.
+type SQLFolderBatchResult struct {
+	TotalFiles      int                   `json:"totalFiles"`
+	SucceededFiles  int                   `json:"succeededFiles"`
+	FailedFiles     int                   `json:"failedFiles"`
+	TotalStatements int                   `json:"totalStatements"`
+	DurationMs      int64                 `json:"durationMs"`
+	Files           []SQLFolderFileResult `json:"files"`
+}
+
 
 

@@ -127,6 +127,29 @@ CREATE TABLE IF NOT EXISTS pinned_items (
     object_kind TEXT NOT NULL DEFAULT 'table',
     pinned_at TEXT NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS task_history (
+    id TEXT PRIMARY KEY,
+    kind TEXT NOT NULL,
+    title TEXT NOT NULL,
+    connection_id TEXT NOT NULL DEFAULT '',
+    status TEXT NOT NULL,
+    progress INTEGER NOT NULL DEFAULT 0,
+    summary TEXT NOT NULL DEFAULT '',
+    output_path TEXT NOT NULL DEFAULT '',
+    error_text TEXT NOT NULL DEFAULT '',
+    duration_ms INTEGER NOT NULL DEFAULT 0,
+    started_at TEXT NOT NULL,
+    completed_at TEXT NOT NULL DEFAULT ''
+);
+
+CREATE INDEX IF NOT EXISTS idx_task_history_started_at ON task_history(started_at DESC);
+
+CREATE TABLE IF NOT EXISTS backup_schedules (
+    id TEXT PRIMARY KEY,
+    payload_json TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
 `
 	if _, err := s.db.Exec(schema); err != nil {
 		return fmt.Errorf("migrate workspace schema: %w", err)
@@ -549,6 +572,140 @@ func (s *Store) DeletePinnedItem(ctx context.Context, id string) error {
 	_, err := s.db.ExecContext(ctx, `DELETE FROM pinned_items WHERE id = ?`, id)
 	if err != nil {
 		return fmt.Errorf("delete pinned item: %w", err)
+	}
+	return nil
+}
+
+// SaveTaskEntry inserts or updates a persistent background task entry.
+func (s *Store) SaveTaskEntry(ctx context.Context, t types.TaskEntry) (types.TaskEntry, error) {
+	if t.ID == "" {
+		t.ID = uuid.NewString()
+	}
+	if t.StartedAt.IsZero() {
+		t.StartedAt = time.Now().UTC()
+	}
+	completedStr := ""
+	if !t.CompletedAt.IsZero() {
+		completedStr = t.CompletedAt.Format(time.RFC3339Nano)
+	}
+	_, err := s.db.ExecContext(ctx, `
+INSERT INTO task_history (
+    id, kind, title, connection_id, status, progress, summary, output_path, error_text, duration_ms, started_at, completed_at
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+ON CONFLICT(id) DO UPDATE SET
+    status = excluded.status,
+    progress = excluded.progress,
+    summary = excluded.summary,
+    output_path = excluded.output_path,
+    error_text = excluded.error_text,
+    duration_ms = excluded.duration_ms,
+    completed_at = excluded.completed_at`,
+		t.ID, t.Kind, t.Title, t.ConnectionID, t.Status, t.Progress,
+		t.Summary, t.OutputPath, t.Error, t.DurationMs,
+		t.StartedAt.Format(time.RFC3339Nano), completedStr,
+	)
+	if err != nil {
+		return t, fmt.Errorf("save task entry: %w", err)
+	}
+	return t, nil
+}
+
+// ListTaskEntries returns recent task history entries ordered newest first.
+func (s *Store) ListTaskEntries(ctx context.Context, limit int) ([]types.TaskEntry, error) {
+	if limit <= 0 {
+		limit = 100
+	}
+	rows, err := s.db.QueryContext(ctx, `
+SELECT id, kind, title, connection_id, status, progress, summary, output_path, error_text, duration_ms, started_at, completed_at
+FROM task_history
+ORDER BY started_at DESC
+LIMIT ?`, limit)
+	if err != nil {
+		return nil, fmt.Errorf("list task entries: %w", err)
+	}
+	defer rows.Close()
+
+	out := make([]types.TaskEntry, 0)
+	for rows.Next() {
+		var (
+			e            types.TaskEntry
+			startedStr   string
+			completedStr string
+		)
+		if err := rows.Scan(
+			&e.ID, &e.Kind, &e.Title, &e.ConnectionID, &e.Status, &e.Progress,
+			&e.Summary, &e.OutputPath, &e.Error, &e.DurationMs, &startedStr, &completedStr,
+		); err != nil {
+			return nil, fmt.Errorf("scan task entry: %w", err)
+		}
+		e.StartedAt, _ = time.Parse(time.RFC3339Nano, startedStr)
+		if completedStr != "" {
+			e.CompletedAt, _ = time.Parse(time.RFC3339Nano, completedStr)
+		}
+		out = append(out, e)
+	}
+	return out, rows.Err()
+}
+
+// ClearTaskEntries deletes all completed/failed task history records.
+func (s *Store) ClearTaskEntries(ctx context.Context) error {
+	_, err := s.db.ExecContext(ctx, `DELETE FROM task_history WHERE status != 'running'`)
+	if err != nil {
+		return fmt.Errorf("clear task entries: %w", err)
+	}
+	return nil
+}
+
+// ListBackupSchedules returns all configured recurring backup schedules.
+func (s *Store) ListBackupSchedules(ctx context.Context) ([]types.BackupSchedule, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT payload_json FROM backup_schedules ORDER BY updated_at DESC`)
+	if err != nil {
+		return nil, fmt.Errorf("list backup schedules: %w", err)
+	}
+	defer rows.Close()
+
+	out := make([]types.BackupSchedule, 0)
+	for rows.Next() {
+		var raw string
+		if err := rows.Scan(&raw); err != nil {
+			return nil, err
+		}
+		var b types.BackupSchedule
+		if err := json.Unmarshal([]byte(raw), &b); err == nil {
+			out = append(out, b)
+		}
+	}
+	return out, rows.Err()
+}
+
+// SaveBackupSchedule inserts or updates a recurring backup schedule.
+func (s *Store) SaveBackupSchedule(ctx context.Context, sched types.BackupSchedule) (types.BackupSchedule, error) {
+	if sched.ID == "" {
+		sched.ID = uuid.NewString()
+	}
+	raw, err := json.Marshal(sched)
+	if err != nil {
+		return sched, fmt.Errorf("marshal backup schedule: %w", err)
+	}
+	_, err = s.db.ExecContext(ctx, `
+INSERT INTO backup_schedules (id, payload_json, updated_at)
+VALUES (?, ?, ?)
+ON CONFLICT(id) DO UPDATE SET
+    payload_json = excluded.payload_json,
+    updated_at = excluded.updated_at`,
+		sched.ID, string(raw), time.Now().UTC().Format(time.RFC3339Nano),
+	)
+	if err != nil {
+		return sched, fmt.Errorf("save backup schedule: %w", err)
+	}
+	return sched, nil
+}
+
+// DeleteBackupSchedule removes a recurring backup schedule by id.
+func (s *Store) DeleteBackupSchedule(ctx context.Context, id string) error {
+	_, err := s.db.ExecContext(ctx, `DELETE FROM backup_schedules WHERE id = ?`, id)
+	if err != nil {
+		return fmt.Errorf("delete backup schedule: %w", err)
 	}
 	return nil
 }

@@ -40,6 +40,10 @@ type Service struct {
 
 	txMu sync.Mutex
 	txs  map[string]*activeTx
+
+	bgCtx    context.Context
+	bgCancel context.CancelFunc
+	bgWg     sync.WaitGroup
 }
 
 type activeTx struct {
@@ -53,18 +57,28 @@ func New(registry *driver.Registry, st *store.Store, logger *slog.Logger) *Servi
 	if logger == nil {
 		logger = slog.Default()
 	}
-	return &Service{
+	bgCtx, bgCancel := context.WithCancel(context.Background())
+	svc := &Service{
 		registry:    registry,
 		store:       st,
 		logger:      logger,
 		connections: make(map[string]*activeConnection),
 		inFlight:    make(map[string]context.CancelFunc),
 		txs:         make(map[string]*activeTx),
+		bgCtx:       bgCtx,
+		bgCancel:    bgCancel,
 	}
+	svc.startBackupScheduler()
+	return svc
 }
 
-// Close terminates all open sessions, transactions, and SSH tunnels.
+// Close terminates all open sessions, transactions, background schedulers, and SSH tunnels.
 func (s *Service) Close() {
+	if s.bgCancel != nil {
+		s.bgCancel()
+	}
+	s.bgWg.Wait()
+
 	s.txMu.Lock()
 	for id, tx := range s.txs {
 		_ = tx.handle.Rollback()

@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -383,6 +384,67 @@ func (s *session) SetKeyTTL(ctx context.Context, key string, ttlSeconds int64) e
 
 func (s *session) DeleteKey(ctx context.Context, key string) error {
 	return s.client.Del(ctx, key).Err()
+}
+
+func (s *session) PublishMessage(ctx context.Context, channel, payload string) (int64, error) {
+	return s.client.Publish(ctx, channel, payload).Result()
+}
+
+func (s *session) ListPubSubChannels(ctx context.Context, pattern string) ([]string, error) {
+	if strings.TrimSpace(pattern) == "" {
+		pattern = "*"
+	}
+	channels, err := s.client.PubSubChannels(ctx, pattern).Result()
+	if err != nil {
+		return nil, err
+	}
+	sort.Strings(channels)
+	return channels, nil
+}
+
+func (s *session) PollPubSub(ctx context.Context, channels []string, durationMs int) ([]types.RedisPubSubMessage, error) {
+	if len(channels) == 0 {
+		return []types.RedisPubSubMessage{}, nil
+	}
+	if durationMs <= 0 {
+		durationMs = 1500
+	}
+	if durationMs > 10000 {
+		durationMs = 10000
+	}
+	sub := s.client.Subscribe(ctx, channels...)
+	defer sub.Close()
+
+	// Wait for subscription confirmation
+	if _, err := sub.ReceiveTimeout(ctx, 2*time.Second); err != nil {
+		return nil, err
+	}
+
+	out := make([]types.RedisPubSubMessage, 0)
+	timer := time.NewTimer(time.Duration(durationMs) * time.Millisecond)
+	defer timer.Stop()
+
+	ch := sub.Channel()
+	for {
+		select {
+		case <-ctx.Done():
+			return out, nil
+		case <-timer.C:
+			return out, nil
+		case msg, ok := <-ch:
+			if !ok {
+				return out, nil
+			}
+			out = append(out, types.RedisPubSubMessage{
+				Channel:    msg.Channel,
+				Payload:    msg.Payload,
+				ReceivedAt: time.Now().UTC().Format(time.RFC3339),
+			})
+			if len(out) >= 100 {
+				return out, nil
+			}
+		}
+	}
 }
 
 func (s *session) RunCommand(ctx context.Context, commandLine string) (*types.RedisCommandResult, error) {

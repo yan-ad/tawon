@@ -92,14 +92,14 @@ Tawon is a pure-native macOS database IDE (macOS 26+, SwiftUI + AppKit/TextKit 2
 - [x] **Deep-Link URI & Local File Handler**: `tawon://connect?...` deep-link parser and native macOS `.onOpenURL` handler for links and local `.csv`/`.xlsx`/`.parquet`/`.sqlite` files
 - [x] **Redis & MongoDB Power Upgrades**: Interactive Redis Command Console (`redis.command` with read-only guard and quick-command chips) and MongoDB Aggregation Pipeline runner (`mongo.aggregate` with `$out`/`$merge` read-only guard)
 
+### Phase 11b — Scheduled Backups, Task History, SQL Folder Batch & Redis Pub/Sub
+- [x] **Scheduled Background Backups & Task History**: Recurring local backup scheduler (`backup_schedules`) with automatic retention pruning, persistent `task_history` drawer with "Reveal in Finder", and graceful scheduler lifecycle
+- [x] **External `.sql` Project Folder Batch Runner**: Recursively scan local script directories (`sqlfolder.list`), preview SQL inline, and execute ordered multi-file batches (`sqlfolder.runBatch`) with per-file diagnostics
+- [x] **Redis Pub/Sub Monitor**: Active channel discovery (`PUBSUB CHANNELS`), bounded live message capture (`SUBSCRIBE`), and guarded `PUBLISH` console inside the Redis Browser
+
 ---
 
 ## Upcoming Milestones (Database Management & Tooling)
-
-### Phase 11b — Scheduled Backups & Background Task Queue
-- [ ] **Scheduled Background Backups & Task History**: Local scheduled dumps with retention policies, SQLite online backup API, MongoDB BSON/JSON dump & restore, and persistent Task History drawer with live progress & cancellation
-- [ ] **External `.sql` Project Folder Browser**: Open local directories of `.sql` scripts and run multi-file batches with streaming progress
-- [ ] **Redis Pub/Sub Monitor**: Live Pub/Sub channel subscriber and message publisher inside the Redis Browser
 
 ### Phase 12 — Extended Database Engines (Native Go + Agent Drivers)
 - [ ] **Analytics & Distributed SQL**: DuckDB, CockroachDB, TiDB, StarRocks, Apache Doris, OceanBase, Trino / Presto, Snowflake, BigQuery, Databricks, Amazon Redshift
