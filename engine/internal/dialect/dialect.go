@@ -434,7 +434,14 @@ func ClassifyRisk(sql string) RiskLevel {
 	case "DROP", "TRUNCATE":
 		return RiskDestructive
 	case "DELETE", "UPDATE":
-		if !strings.Contains(cleaned, " WHERE ") {
+		hasWhere := false
+		for _, tok := range fields[1:] {
+			if tok == "WHERE" {
+				hasWhere = true
+				break
+			}
+		}
+		if !hasWhere {
 			return RiskDestructive
 		}
 		return RiskWrite

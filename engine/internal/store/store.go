@@ -94,6 +94,23 @@ CREATE TABLE IF NOT EXISTS workspace_tabs (
     is_selected INTEGER NOT NULL DEFAULT 0,
     position INTEGER NOT NULL DEFAULT 0
 );
+
+CREATE TABLE IF NOT EXISTS audit_log (
+    id TEXT PRIMARY KEY,
+    connection_id TEXT NOT NULL DEFAULT '',
+    connection_name TEXT NOT NULL DEFAULT '',
+    environment TEXT NOT NULL DEFAULT '',
+    action TEXT NOT NULL,
+    database_name TEXT NOT NULL DEFAULT '',
+    summary TEXT NOT NULL,
+    affected_rows INTEGER NOT NULL DEFAULT 0,
+    duration_ms INTEGER NOT NULL DEFAULT 0,
+    status TEXT NOT NULL DEFAULT 'ok',
+    error_text TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_audit_log_created_at ON audit_log(created_at DESC);
 `
 	if _, err := s.db.Exec(schema); err != nil {
 		return fmt.Errorf("migrate workspace schema: %w", err)
@@ -350,6 +367,76 @@ ORDER BY position ASC`)
 		}
 		t.IsSelected = sel != 0
 		out = append(out, t)
+	}
+	return out, rows.Err()
+}
+
+// RecordAudit persists an audit log entry for write/DDL/admin operations.
+func (s *Store) RecordAudit(ctx context.Context, e types.AuditEntry) error {
+	if e.ID == "" {
+		e.ID = uuid.NewString()
+	}
+	if e.CreatedAt.IsZero() {
+		e.CreatedAt = time.Now().UTC()
+	}
+	if e.Status == "" {
+		e.Status = "ok"
+	}
+	_, err := s.db.ExecContext(ctx, `
+INSERT INTO audit_log (
+    id, connection_id, connection_name, environment, action, database_name,
+    summary, affected_rows, duration_ms, status, error_text, created_at
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		e.ID, e.ConnectionID, e.ConnectionName, string(e.Environment), e.Action, e.Database,
+		e.Summary, e.AffectedRows, e.DurationMs, e.Status, e.Error, e.CreatedAt.Format(time.RFC3339Nano),
+	)
+	if err != nil {
+		return fmt.Errorf("record audit: %w", err)
+	}
+	return nil
+}
+
+// ListAudit returns recent audit entries ordered newest-first.
+func (s *Store) ListAudit(ctx context.Context, connectionID string, limit int) ([]types.AuditEntry, error) {
+	if limit <= 0 {
+		limit = 200
+	}
+	var (
+		rows *sql.Rows
+		err  error
+	)
+	if connectionID != "" {
+		rows, err = s.db.QueryContext(ctx, `
+SELECT id, connection_id, connection_name, environment, action, database_name,
+       summary, affected_rows, duration_ms, status, error_text, created_at
+FROM audit_log WHERE connection_id = ? ORDER BY created_at DESC LIMIT ?`, connectionID, limit)
+	} else {
+		rows, err = s.db.QueryContext(ctx, `
+SELECT id, connection_id, connection_name, environment, action, database_name,
+       summary, affected_rows, duration_ms, status, error_text, created_at
+FROM audit_log ORDER BY created_at DESC LIMIT ?`, limit)
+	}
+	if err != nil {
+		return nil, fmt.Errorf("list audit: %w", err)
+	}
+	defer rows.Close()
+
+	out := make([]types.AuditEntry, 0)
+	for rows.Next() {
+		var (
+			e   types.AuditEntry
+			env string
+			ts  string
+		)
+		if err := rows.Scan(
+			&e.ID, &e.ConnectionID, &e.ConnectionName, &env, &e.Action, &e.Database,
+			&e.Summary, &e.AffectedRows, &e.DurationMs, &e.Status, &e.Error, &ts,
+		); err != nil {
+			return nil, fmt.Errorf("scan audit: %w", err)
+		}
+		e.Environment = types.EnvironmentTag(env)
+		e.CreatedAt, _ = time.Parse(time.RFC3339Nano, ts)
+		out = append(out, e)
 	}
 	return out, rows.Err()
 }

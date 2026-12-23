@@ -25,6 +25,7 @@ public struct ServerMonitorView: View {
     @LocalState private var searchText: String = ""
     @LocalState private var isLoading: Bool = false
     @LocalState private var errorMessage: String?
+    @LocalState private var maintenanceBanner: String?
     @LocalState private var pendingKillProcess: ServerProcessInfo?
 
     public init(state: AppState, tab: WorkspaceTab) {
@@ -88,6 +89,39 @@ public struct ServerMonitorView: View {
                 GlassEffectContainer(spacing: 6) {
                     HStack(spacing: 6) {
                         Menu {
+                            Button("Integrity / Health Check") {
+                                Task { await runMaintenance(action: "integrity") }
+                            }
+                            if connection?.readOnly != true {
+                                Divider()
+                                Button("Run ANALYZE (Update Planner Stats)") {
+                                    Task { await runMaintenance(action: "analyze") }
+                                }
+                                Button("Run VACUUM / Optimize") {
+                                    Task { await runMaintenance(action: "vacuum") }
+                                }
+                            }
+                        } label: {
+                            HStack(spacing: 4) {
+                                Image(systemName: "wrench.and.screwdriver")
+                                    .font(.system(size: 10.5))
+                                Text("Maintenance")
+                                    .font(.system(size: 11.5, weight: .medium))
+                                Image(systemName: "chevron.down")
+                                    .font(.system(size: 8.5, weight: .semibold))
+                                    .foregroundStyle(.secondary)
+                            }
+                            .padding(.horizontal, 10)
+                            .frame(height: 28)
+                            .contentShape(Capsule())
+                        }
+                        .menuStyle(.button)
+                        .buttonStyle(.plain)
+                        .menuIndicator(.hidden)
+                        .fixedSize()
+                        .glassEffect(.regular.interactive(), in: .capsule)
+
+                        Menu {
                             ForEach(RefreshInterval.allCases) { interval in
                                 Button {
                                     refreshInterval = interval
@@ -139,6 +173,23 @@ public struct ServerMonitorView: View {
                 }
             }
             .frame(height: 30)
+
+            if let banner = maintenanceBanner {
+                HStack(spacing: 8) {
+                    Image(systemName: "checkmark.circle.fill")
+                        .foregroundStyle(TawonTheme.runGreen)
+                    Text(banner)
+                        .font(.system(size: 11.5, design: .monospaced))
+                    Spacer()
+                    Button { maintenanceBanner = nil } label: {
+                        Image(systemName: "xmark").font(.caption)
+                    }
+                    .buttonStyle(.plain)
+                }
+                .padding(.horizontal, 12)
+                .padding(.vertical, 8)
+                .glassEffect(.regular.tint(TawonTheme.runGreen.opacity(0.2)), in: RoundedRectangle(cornerRadius: 10))
+            }
 
             if let err = errorMessage {
                 HStack(spacing: 8) {
@@ -316,6 +367,26 @@ public struct ServerMonitorView: View {
         do {
             snapshot = try await state.getMonitorSnapshot(connectionId: cid)
             errorMessage = nil
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    private func runMaintenance(action: String) async {
+        guard let cid = tab.connectionId else { return }
+        isLoading = true
+        defer { isLoading = false }
+        do {
+            let res = try await state.runMaintenance(MaintenanceRequest(
+                connectionId: cid,
+                database: tab.database,
+                schema: tab.schema,
+                table: nil,
+                action: action
+            ))
+            maintenanceBanner = "\(res.executedSql) → \(res.output) (\(res.durationMs) ms)"
+            errorMessage = nil
+            await refresh()
         } catch {
             errorMessage = error.localizedDescription
         }

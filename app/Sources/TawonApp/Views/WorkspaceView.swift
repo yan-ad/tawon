@@ -260,6 +260,12 @@ public struct WorkspaceView: View {
                             state.statusMessage = "Select or connect to a database first"
                         }
                     }
+                    Button("Query Profiler & A/B Benchmark…") {
+                        state.showBenchmarkSheet = true
+                    }
+                    Button("Database Audit Trail…") {
+                        state.showAuditLogSheet = true
+                    }
                     Button("MCP Server & CLI Setup…") {
                         state.showMCPSettingsSheet = true
                     }
@@ -364,6 +370,12 @@ public struct WorkspaceView: View {
         }
         .sheet(isPresented: $state.showSnippetsDrawer) {
             SnippetsSheet(state: state)
+        }
+        .sheet(isPresented: $state.showBenchmarkSheet) {
+            QueryBenchmarkSheet(state: state)
+        }
+        .sheet(isPresented: $state.showAuditLogSheet) {
+            AuditLogSheet(state: state)
         }
         .sheet(isPresented: Binding(
             get: { state.pendingQueryParams != nil },
@@ -1071,6 +1083,7 @@ private struct ResultAreaView: View {
     @Bindable var tab: WorkspaceTab
     let showCloseResultButton: Bool
     @LocalState private var showAddRowSheet: Bool = false
+    @LocalState private var showChartMode: Bool = false
 
     var body: some View {
         VStack(spacing: 0) {
@@ -1200,31 +1213,36 @@ private struct ResultAreaView: View {
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .background(TawonTheme.canvasBg)
                 } else {
+                    let canChart = !ResultChartView.numericColumnIndices(in: res).isEmpty
                     HSplitView {
                         VStack(spacing: 0) {
-                            NativeDataGridView(
-                                result: res,
-                                stagedEdits: tab.stagedEdits,
-                                stagedDeletes: tab.stagedDeletes,
-                                onSelectCell: { r, c in tab.selectedCell = (r, c) },
-                                onEditCell: { r, c, colName, newVal in
-                                    tab.stageEdit(row: r, col: c, columnName: colName, newValue: newVal)
-                                },
-                                onToggleDeleteRow: { r in
-                                    if tab.stagedDeletes.contains(r) {
-                                        tab.stagedDeletes.remove(r)
-                                    } else {
-                                        tab.stagedDeletes.insert(r)
+                            if showChartMode && canChart {
+                                ResultChartView(result: res, title: tab.title)
+                            } else {
+                                NativeDataGridView(
+                                    result: res,
+                                    stagedEdits: tab.stagedEdits,
+                                    stagedDeletes: tab.stagedDeletes,
+                                    onSelectCell: { r, c in tab.selectedCell = (r, c) },
+                                    onEditCell: { r, c, colName, newVal in
+                                        tab.stageEdit(row: r, col: c, columnName: colName, newValue: newVal)
+                                    },
+                                    onToggleDeleteRow: { r in
+                                        if tab.stagedDeletes.contains(r) {
+                                            tab.stagedDeletes.remove(r)
+                                        } else {
+                                            tab.stagedDeletes.insert(r)
+                                        }
+                                    },
+                                    onQuickFilter: { expr in
+                                        if tab.kind == .tableData {
+                                            tab.whereClause = expr
+                                            tab.pageOffset = 0
+                                            Task { await state.reloadTableData(for: tab) }
+                                        }
                                     }
-                                },
-                                onQuickFilter: { expr in
-                                    if tab.kind == .tableData {
-                                        tab.whereClause = expr
-                                        tab.pageOffset = 0
-                                        Task { await state.reloadTableData(for: tab) }
-                                    }
-                                }
-                            )
+                                )
+                            }
                             Divider()
                             HStack(spacing: 10) {
                                 Text("\(res.rowCount) rows\(res.hasMore ? "+" : "")")
@@ -1232,7 +1250,17 @@ private struct ResultAreaView: View {
                                 Text("\(res.durationMs) ms")
                                     .font(.system(size: 11, design: .monospaced))
                                     .foregroundStyle(.secondary)
-                                if res.editable {
+                                if canChart {
+                                    Button {
+                                        showChartMode.toggle()
+                                    } label: {
+                                        Label(showChartMode ? "Grid" : "Chart", systemImage: showChartMode ? "tablecells" : "chart.bar.xaxis")
+                                            .font(.system(size: 11, weight: .medium))
+                                    }
+                                    .buttonStyle(.glass)
+                                    .controlSize(.mini)
+                                }
+                                if res.editable && !showChartMode {
                                     Button {
                                         showAddRowSheet = true
                                     } label: {

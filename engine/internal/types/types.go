@@ -752,4 +752,71 @@ type TableStats struct {
 	FKCount     int    `json:"fkCount"`
 }
 
+// BenchmarkRequest runs one or two SQL queries repeatedly to measure execution latency percentiles.
+type BenchmarkRequest struct {
+	ConnectionID string `json:"connectionId"`
+	Database     string `json:"database,omitempty"`
+	Schema       string `json:"schema,omitempty"`
+	SQL          string `json:"sql"`
+	CompareSQL   string `json:"compareSql,omitempty"`
+	Iterations   int    `json:"iterations"`
+	Warmup       int    `json:"warmup,omitempty"`
+	Limit        int    `json:"limit,omitempty"`
+}
+
+// BenchmarkStats summarizes latency statistics across multiple query runs.
+type BenchmarkStats struct {
+	SQL        string    `json:"sql"`
+	Iterations int       `json:"iterations"`
+	RowCount   int       `json:"rowCount"`
+	MinMs      float64   `json:"minMs"`
+	MaxMs      float64   `json:"maxMs"`
+	AvgMs      float64   `json:"avgMs"`
+	P50Ms      float64   `json:"p50Ms"`
+	P95Ms      float64   `json:"p95Ms"`
+	TotalMs    float64   `json:"totalMs"`
+	RunsMs     []float64 `json:"runsMs"`
+}
+
+// BenchmarkResult returns timing stats for the primary query and an optional A/B comparison query.
+type BenchmarkResult struct {
+	Primary        BenchmarkStats  `json:"primary"`
+	Comparison     *BenchmarkStats `json:"comparison,omitempty"`
+	SpeedupPercent *float64        `json:"speedupPercent,omitempty"` // positive = B is faster than A
+	Winner         string          `json:"winner,omitempty"`         // "A" | "B" | "tie"
+}
+
+// AuditEntry records a persisted write, DDL, or administrative operation in workspace.sqlite.
+type AuditEntry struct {
+	ID             string         `json:"id"`
+	ConnectionID   string         `json:"connectionId"`
+	ConnectionName string         `json:"connectionName"`
+	Environment    EnvironmentTag `json:"environment,omitempty"`
+	Action         string         `json:"action"` // "write" | "ddl" | "destructive" | "kill" | "truncate" | "drop" | "import" | "transfer" | "mock" | "maintenance"
+	Database       string         `json:"database,omitempty"`
+	Summary        string         `json:"summary"`
+	AffectedRows   int64          `json:"affectedRows"`
+	DurationMs     int64          `json:"durationMs"`
+	Status         string         `json:"status"` // "ok" | "error" | "blocked"
+	Error          string         `json:"error,omitempty"`
+	CreatedAt      time.Time      `json:"createdAt"`
+}
+
+// MaintenanceRequest runs a database health/optimization command (vacuum, analyze, integrity).
+type MaintenanceRequest struct {
+	ConnectionID string `json:"connectionId"`
+	Database     string `json:"database,omitempty"`
+	Schema       string `json:"schema,omitempty"`
+	Table        string `json:"table,omitempty"`
+	Action       string `json:"action"` // "vacuum" | "analyze" | "integrity"
+}
+
+// MaintenanceResult reports the outcome of a database maintenance operation.
+type MaintenanceResult struct {
+	Action      string `json:"action"`
+	ExecutedSQL string `json:"executedSql"`
+	Output      string `json:"output"`
+	DurationMs  int64  `json:"durationMs"`
+}
+
 

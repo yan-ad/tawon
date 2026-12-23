@@ -75,6 +75,16 @@ public struct TawonDesktopApp: App {
                 }
                 .keyboardShortcut("k", modifiers: .command)
 
+                Button("Query Profiler & Benchmark…") {
+                    state.showBenchmarkSheet = true
+                }
+                .keyboardShortcut("b", modifiers: [.command, .shift])
+
+                Button("Database Audit Trail…") {
+                    state.showAuditLogSheet = true
+                }
+                .keyboardShortcut("l", modifiers: [.command, .shift])
+
                 Button("Toggle Sidebar") {
                     state.sidebarVisible.toggle()
                 }

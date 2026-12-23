@@ -354,10 +354,12 @@ func (s *Service) ExecuteQuery(ctx context.Context, req types.QueryRequest) (*ty
 
 	risk := dialect.ClassifyRisk(req.SQL)
 	if ac.cfg.ReadOnly && risk != dialect.RiskRead {
+		s.recordAudit(ac.cfg, string(risk), req.Database, req.SQL, 0, 0, "blocked", "read-only connection")
 		return nil, fmt.Errorf("%w: connection %q is read-only (statement classified as %s)", ErrGuardBlocked, ac.cfg.Name, risk)
 	}
-	if ac.cfg.Environment == types.EnvProduction && risk == dialect.RiskDestructive && !req.ConfirmDanger {
-		return nil, fmt.Errorf("%w: destructive statement on production connection %q requires confirmation", ErrGuardBlocked, ac.cfg.Name)
+	if (ac.cfg.Environment == types.EnvProduction || ac.cfg.Environment == types.EnvStaging) && risk == dialect.RiskDestructive && !req.ConfirmDanger {
+		s.recordAudit(ac.cfg, string(risk), req.Database, req.SQL, 0, 0, "blocked", "destructive statement requires confirmation")
+		return nil, fmt.Errorf("%w: destructive statement (or UPDATE/DELETE without WHERE) on %s connection %q requires confirmation", ErrGuardBlocked, ac.cfg.Environment, ac.cfg.Name)
 	}
 
 	qCtx, cancel := context.WithCancel(ctx)
@@ -411,6 +413,9 @@ func (s *Service) ExecuteQuery(ctx context.Context, req types.QueryRequest) (*ty
 	if qErr != nil {
 		entry.Error = qErr.Error()
 		_ = s.store.RecordHistory(context.Background(), entry)
+		if risk != dialect.RiskRead {
+			s.recordAudit(ac.cfg, string(risk), req.Database, req.SQL, 0, dur, "error", qErr.Error())
+		}
 		return nil, qErr
 	}
 
@@ -418,6 +423,9 @@ func (s *Service) ExecuteQuery(ctx context.Context, req types.QueryRequest) (*ty
 	res.ExecutedSQL = req.SQL
 	res.StatementRisk = string(risk)
 	entry.RowCount = res.RowCount
+	if risk != dialect.RiskRead {
+		s.recordAudit(ac.cfg, string(risk), req.Database, req.SQL, res.AffectedRows, dur, "ok", "")
+	}
 	_ = s.store.RecordHistory(context.Background(), entry)
 	return res, nil
 }

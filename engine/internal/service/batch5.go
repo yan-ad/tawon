@@ -188,10 +188,12 @@ func (s *Service) GenerateMockData(ctx context.Context, req types.MockDataReques
 		inserted += int64(end - i)
 	}
 
+	dur := time.Since(start).Milliseconds()
+	s.recordAudit(ac.cfg, "mock", req.Database, fmt.Sprintf("Generated %d mock rows into %s", inserted, req.Table), inserted, dur, "ok", "")
 	return &types.MockDataResult{
 		Table:         req.Table,
 		InsertedRows:  inserted,
-		DurationMs:    time.Since(start).Milliseconds(),
+		DurationMs:    dur,
 		ReferencedFKs: referencedFKs,
 	}, nil
 }
@@ -539,11 +541,19 @@ func (s *Service) TruncateTable(ctx context.Context, connectionID, database, sch
 		return err
 	}
 	if ac.cfg.ReadOnly {
+		s.recordAudit(ac.cfg, "truncate", database, "TRUNCATE "+table, 0, 0, "blocked", "read-only connection")
 		return fmt.Errorf("%w: connection %q is read-only", ErrGuardBlocked, ac.cfg.Name)
 	}
 	stmt := dialect.For(ac.cfg.Engine).BuildTruncateTableSQL(database, schema, table)
-	_, err = ac.session.ExecBatch(ctx, database, schema, []string{stmt})
-	return err
+	start := time.Now()
+	n, err := ac.session.ExecBatch(ctx, database, schema, []string{stmt})
+	dur := time.Since(start).Milliseconds()
+	if err != nil {
+		s.recordAudit(ac.cfg, "truncate", database, stmt, 0, dur, "error", err.Error())
+		return err
+	}
+	s.recordAudit(ac.cfg, "truncate", database, stmt, n, dur, "ok", "")
+	return nil
 }
 
 func (s *Service) DropTable(ctx context.Context, connectionID, database, schema, table string) error {
@@ -552,9 +562,17 @@ func (s *Service) DropTable(ctx context.Context, connectionID, database, schema,
 		return err
 	}
 	if ac.cfg.ReadOnly {
+		s.recordAudit(ac.cfg, "drop", database, "DROP TABLE "+table, 0, 0, "blocked", "read-only connection")
 		return fmt.Errorf("%w: connection %q is read-only", ErrGuardBlocked, ac.cfg.Name)
 	}
 	stmt := dialect.For(ac.cfg.Engine).BuildDropTableSQL(database, schema, table)
+	start := time.Now()
 	_, err = ac.session.ExecBatch(ctx, database, schema, []string{stmt})
-	return err
+	dur := time.Since(start).Milliseconds()
+	if err != nil {
+		s.recordAudit(ac.cfg, "drop", database, stmt, 0, dur, "error", err.Error())
+		return err
+	}
+	s.recordAudit(ac.cfg, "drop", database, stmt, 0, dur, "ok", "")
+	return nil
 }

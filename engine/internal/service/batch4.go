@@ -257,13 +257,19 @@ func (s *Service) KillProcess(ctx context.Context, connectionID, processID strin
 		return err
 	}
 	if ac.cfg.ReadOnly {
+		s.recordAudit(ac.cfg, "kill", "", "Kill process "+processID, 0, 0, "blocked", "read-only connection")
 		return fmt.Errorf("%w: connection %q is read-only; killing processes is disabled", ErrGuardBlocked, ac.cfg.Name)
 	}
 	mon, ok := ac.session.(driver.MonitorSession)
 	if !ok {
 		return fmt.Errorf("engine %q does not support killing server processes", ac.cfg.Engine)
 	}
-	return mon.KillProcess(ctx, processID)
+	if err := mon.KillProcess(ctx, processID); err != nil {
+		s.recordAudit(ac.cfg, "kill", "", "Kill process "+processID, 0, 0, "error", err.Error())
+		return err
+	}
+	s.recordAudit(ac.cfg, "kill", "", "Killed process "+processID, 0, 0, "ok", "")
+	return nil
 }
 
 // MARK: - MongoDB Document Browser & CRUD

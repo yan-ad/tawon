@@ -913,6 +913,42 @@ func (s *Server) dispatch(ctx context.Context, req Request) Response {
 		}
 		return ok(map[string]bool{"dropped": true})
 
+	case "query.benchmark":
+		var bReq types.BenchmarkRequest
+		if err := json.Unmarshal(req.Params, &bReq); err != nil {
+			return fail(CodeInvalidParams, err)
+		}
+		res, err := s.svc.BenchmarkQuery(ctx, bReq)
+		if err != nil {
+			return mapErr(err)
+		}
+		return ok(res)
+
+	case "audit.list":
+		var p struct {
+			ConnectionID string `json:"connectionId"`
+			Limit        int    `json:"limit"`
+		}
+		if err := json.Unmarshal(req.Params, &p); err != nil {
+			return fail(CodeInvalidParams, err)
+		}
+		res, err := s.svc.ListAuditLog(ctx, p.ConnectionID, p.Limit)
+		if err != nil {
+			return mapErr(err)
+		}
+		return ok(res)
+
+	case "admin.maintenance":
+		var mReq types.MaintenanceRequest
+		if err := json.Unmarshal(req.Params, &mReq); err != nil {
+			return fail(CodeInvalidParams, err)
+		}
+		res, err := s.svc.RunMaintenance(ctx, mReq)
+		if err != nil {
+			return mapErr(err)
+		}
+		return ok(res)
+
 	default:
 		return fail(CodeMethodNotFound, fmt.Errorf("method %q not found", req.Method))
 	}

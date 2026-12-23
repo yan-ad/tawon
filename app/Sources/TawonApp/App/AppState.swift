@@ -135,6 +135,9 @@ public final class AppState {
     public var showSchemaDiffSheet: Bool = false
     public var showDataStudioSheet: Bool = false
     public var showMCPSettingsSheet: Bool = false
+    public var showAuditLogSheet: Bool = false
+    public var showBenchmarkSheet: Bool = false
+    public var auditEntries: [AuditEntry] = []
     public var sidebarVisible: Bool = true
     public var sidebarWidth: CGFloat = 256
     public var selectedConnectionID: String?
@@ -667,6 +670,38 @@ public final class AppState {
         }
     }
 
+    // MARK: - Phase 6: Query Profiler/Benchmark, Audit Log, Maintenance
+
+    public func benchmarkQuery(_ req: BenchmarkRequest) async throws -> BenchmarkResult {
+        guard let rpc else { throw RPCClientError.notConnected }
+        if !connectedIDs.contains(req.connectionId), let c = connection(for: req.connectionId) {
+            await connect(c)
+        }
+        let res: BenchmarkResult = try await rpc.call(method: "query.benchmark", params: req)
+        statusMessage = String(format: "Benchmark done • Avg %.2f ms (P95 %.2f ms) over %d runs", res.primary.avgMs, res.primary.p95Ms, res.primary.iterations)
+        return res
+    }
+
+    public func refreshAuditLog(connectionId: String = "", limit: Int = 250) async {
+        guard let rpc else { return }
+        if let list: [AuditEntry] = try? await rpc.call(
+            method: "audit.list",
+            params: HistoryListParams(connectionId: connectionId, limit: limit)
+        ) {
+            self.auditEntries = list
+        }
+    }
+
+    public func runMaintenance(_ req: MaintenanceRequest) async throws -> MaintenanceResult {
+        guard let rpc else { throw RPCClientError.notConnected }
+        if !connectedIDs.contains(req.connectionId), let c = connection(for: req.connectionId) {
+            await connect(c)
+        }
+        let res: MaintenanceResult = try await rpc.call(method: "admin.maintenance", params: req)
+        statusMessage = "\(req.action.capitalized) completed in \(res.durationMs) ms: \(res.output)"
+        return res
+    }
+
     // MARK: - Batch 4: Dump, Monitor, MongoDB CRUD, Instant File Drop, Session Restore
 
     public func dumpDatabase(_ req: DumpDatabaseRequest) async throws -> DumpDatabaseResult {
@@ -1010,7 +1045,8 @@ public final class AppState {
             scheduleSaveWorkspaceTabs()
             await refreshHistory()
         } catch let err as RPCClientError where err.isGuardBlocked && !confirmDanger {
-            if connection(for: connId)?.environment == .production && (connection(for: connId)?.readOnly != true) {
+            let env = connection(for: connId)?.environment
+            if (env == .production || env == .staging) && (connection(for: connId)?.readOnly != true) {
                 pendingDangerConfirmation = (tab, sqlToRun, err.localizedDescription)
             } else {
                 tab.errorMessage = err.localizedDescription

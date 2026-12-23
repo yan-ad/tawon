@@ -848,3 +848,64 @@ public struct TableStats: Codable, Sendable, Hashable {
     public let indexCount: Int
     public let fkCount: Int
 }
+
+public struct BenchmarkRequest: Codable, Sendable {
+    public let connectionId: String
+    public let database: String?
+    public let schema: String?
+    public let sql: String
+    public let compareSql: String?
+    public let iterations: Int
+    public let warmup: Int
+    public let limit: Int?
+}
+
+public struct BenchmarkStats: Codable, Sendable, Hashable {
+    public let sql: String
+    public let iterations: Int
+    public let rowCount: Int
+    public let minMs: Double
+    public let maxMs: Double
+    public let avgMs: Double
+    public let p50Ms: Double
+    public let p95Ms: Double
+    public let totalMs: Double
+    public let runsMs: [Double]
+}
+
+public struct BenchmarkResult: Codable, Sendable, Hashable {
+    public let primary: BenchmarkStats
+    public let comparison: BenchmarkStats?
+    public let speedupPercent: Double?
+    public let winner: String?
+}
+
+public struct AuditEntry: Codable, Sendable, Identifiable, Hashable {
+    public let id: String
+    public let connectionId: String
+    public let connectionName: String
+    public let environment: EnvironmentTag?
+    public let action: String
+    public let database: String?
+    public let summary: String
+    public let affectedRows: Int64
+    public let durationMs: Int64
+    public let status: String
+    public let error: String?
+    public let createdAt: String
+}
+
+public struct MaintenanceRequest: Codable, Sendable {
+    public let connectionId: String
+    public let database: String?
+    public let schema: String?
+    public let table: String?
+    public let action: String
+}
+
+public struct MaintenanceResult: Codable, Sendable, Hashable {
+    public let action: String
+    public let executedSql: String
+    public let output: String
+    public let durationMs: Int64
+}
