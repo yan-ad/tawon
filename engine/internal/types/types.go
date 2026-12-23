@@ -1,0 +1,755 @@
+package types
+
+import "time"
+
+// EngineKind identifies a supported database engine.
+type EngineKind string
+
+const (
+	EngineSQLite        EngineKind = "sqlite"
+	EnginePostgres      EngineKind = "postgres"
+	EngineMySQL         EngineKind = "mysql"
+	EngineSQLServer     EngineKind = "sqlserver"
+	EngineClickHouse    EngineKind = "clickhouse"
+	EngineOracle        EngineKind = "oracle"
+	EngineElasticsearch EngineKind = "elasticsearch"
+	EngineRedis         EngineKind = "redis"
+	EngineMongoDB       EngineKind = "mongodb"
+)
+
+// EnvironmentTag classifies a connection's operational risk tier.
+type EnvironmentTag string
+
+const (
+	EnvDevelopment EnvironmentTag = "development"
+	EnvStaging     EnvironmentTag = "staging"
+	EnvProduction  EnvironmentTag = "production"
+)
+
+// SSHConfig configures optional SSH port-forwarding for a database connection.
+type SSHConfig struct {
+	Enabled        bool   `json:"enabled"`
+	Host           string `json:"host,omitempty"`
+	Port           int    `json:"port,omitempty"`
+	Username       string `json:"username,omitempty"`
+	AuthMethod     string `json:"authMethod,omitempty"` // "password" | "key"
+	Password       string `json:"password,omitempty"`   // ephemeral, stored in Keychain by client
+	PrivateKeyPath string `json:"privateKeyPath,omitempty"`
+	Passphrase     string `json:"passphrase,omitempty"` // ephemeral, stored in Keychain by client
+}
+
+// TLSConfig configures TLS/mTLS transport options.
+type TLSConfig struct {
+	Enabled        bool   `json:"enabled"`
+	Mode           string `json:"mode,omitempty"` // "disable" | "prefer" | "require" | "verify-ca" | "verify-full"
+	CACertPath     string `json:"caCertPath,omitempty"`
+	ClientCertPath string `json:"clientCertPath,omitempty"`
+	ClientKeyPath  string `json:"clientKeyPath,omitempty"`
+	SkipVerify     bool   `json:"skipVerify,omitempty"`
+}
+
+// ConnectionConfig describes a saved or ephemeral database connection.
+type ConnectionConfig struct {
+	ID          string            `json:"id"`
+	Name        string            `json:"name"`
+	Engine      EngineKind        `json:"engine"`
+	Host        string            `json:"host,omitempty"`
+	Port        int               `json:"port,omitempty"`
+	Database    string            `json:"database,omitempty"`
+	Username    string            `json:"username,omitempty"`
+	Password    string            `json:"password,omitempty"` // supplied at runtime from macOS Keychain
+	FilePath    string            `json:"filePath,omitempty"` // SQLite local path
+	URI         string            `json:"uri,omitempty"`      // Optional override URI (MongoDB, Postgres, etc.)
+	ColorHex    string            `json:"colorHex,omitempty"`
+	Folder      string            `json:"folder,omitempty"`
+	Environment EnvironmentTag    `json:"environment,omitempty"`
+	ReadOnly    bool              `json:"readOnly,omitempty"`
+	Options     map[string]string `json:"options,omitempty"`
+	SSH         *SSHConfig        `json:"ssh,omitempty"`
+	TLS         *TLSConfig        `json:"tls,omitempty"`
+	CreatedAt   time.Time         `json:"createdAt"`
+	UpdatedAt   time.Time         `json:"updatedAt"`
+}
+
+// Redacted returns a copy safe to persist in local metadata storage without secrets.
+func (c ConnectionConfig) Redacted() ConnectionConfig {
+	cp := c
+	cp.Password = ""
+	if c.SSH != nil {
+		sshCopy := *c.SSH
+		sshCopy.Password = ""
+		sshCopy.Passphrase = ""
+		cp.SSH = &sshCopy
+	}
+	return cp
+}
+
+// ConnectionTestResult reports the outcome of testing a connection.
+type ConnectionTestResult struct {
+	OK            bool   `json:"ok"`
+	LatencyMs     int64  `json:"latencyMs"`
+	ServerVersion string `json:"serverVersion,omitempty"`
+	Message       string `json:"message,omitempty"`
+}
+
+// DatabaseInfo represents a top-level database/catalog.
+type DatabaseInfo struct {
+	Name      string `json:"name"`
+	SizeBytes *int64 `json:"sizeBytes,omitempty"`
+	Charset   string `json:"charset,omitempty"`
+	Comment   string `json:"comment,omitempty"`
+}
+
+// SchemaInfo represents a namespace/schema within a database.
+type SchemaInfo struct {
+	Name    string `json:"name"`
+	Comment string `json:"comment,omitempty"`
+}
+
+// TableInfo represents a table, view, collection, or key namespace.
+type TableInfo struct {
+	Name          string `json:"name"`
+	Schema        string `json:"schema,omitempty"`
+	TableType     string `json:"tableType"` // "TABLE" | "VIEW" | "MATERIALIZED VIEW" | "COLLECTION" | "KEYSPACE"
+	EstimatedRows *int64 `json:"estimatedRows,omitempty"`
+	Comment       string `json:"comment,omitempty"`
+}
+
+// ColumnInfo describes a table column or document field.
+type ColumnInfo struct {
+	Name            string  `json:"name"`
+	DataType        string  `json:"dataType"`
+	Nullable        bool    `json:"nullable"`
+	PrimaryKey      bool    `json:"primaryKey"`
+	AutoIncrement   bool    `json:"autoIncrement,omitempty"`
+	DefaultValue    *string `json:"defaultValue,omitempty"`
+	Comment         string  `json:"comment,omitempty"`
+	OrdinalPosition int     `json:"ordinalPosition"`
+}
+
+// IndexInfo describes an index on a table.
+type IndexInfo struct {
+	Name    string   `json:"name"`
+	Columns []string `json:"columns"`
+	Unique  bool     `json:"unique"`
+	Primary bool     `json:"primary"`
+	Type    string   `json:"type,omitempty"`
+}
+
+// ForeignKeyInfo describes a foreign-key relationship.
+type ForeignKeyInfo struct {
+	Name             string   `json:"name"`
+	Columns          []string `json:"columns"`
+	ReferencedSchema string   `json:"referencedSchema,omitempty"`
+	ReferencedTable  string   `json:"referencedTable"`
+	ReferencedCols   []string `json:"referencedColumns"`
+	OnUpdate         string   `json:"onUpdate,omitempty"`
+	OnDelete         string   `json:"onDelete,omitempty"`
+}
+
+// TableStructure aggregates full metadata for a single table.
+type TableStructure struct {
+	Database    string           `json:"database,omitempty"`
+	Schema      string           `json:"schema,omitempty"`
+	Table       string           `json:"table"`
+	Columns     []ColumnInfo     `json:"columns"`
+	Indexes     []IndexInfo      `json:"indexes"`
+	ForeignKeys []ForeignKeyInfo `json:"foreignKeys"`
+	DDL         string           `json:"ddl,omitempty"`
+}
+
+// CellKind categorizes a result cell for rich native rendering.
+type CellKind string
+
+const (
+	CellNull      CellKind = "null"
+	CellBool      CellKind = "bool"
+	CellInt       CellKind = "int"
+	CellFloat     CellKind = "float"
+	CellString    CellKind = "string"
+	CellBytes     CellKind = "bytes"
+	CellJSON      CellKind = "json"
+	CellTimestamp CellKind = "timestamp"
+)
+
+// CellValue is a typed, JSON-friendly representation of a grid cell.
+type CellValue struct {
+	Kind    CellKind `json:"kind"`
+	Display string   `json:"display"`
+	Raw     any      `json:"raw,omitempty"`
+}
+
+// NullCell constructs a SQL NULL cell.
+func NullCell() CellValue {
+	return CellValue{Kind: CellNull, Display: "NULL"}
+}
+
+// ColumnMeta describes a column in a query result set.
+type ColumnMeta struct {
+	Name       string `json:"name"`
+	DataType   string `json:"dataType"`
+	Nullable   bool   `json:"nullable"`
+	PrimaryKey bool   `json:"primaryKey,omitempty"`
+	Table      string `json:"table,omitempty"`
+	Schema     string `json:"schema,omitempty"`
+}
+
+// EditTarget identifies the backing table for inline grid editing.
+type EditTarget struct {
+	Database          string   `json:"database,omitempty"`
+	Schema            string   `json:"schema,omitempty"`
+	Table             string   `json:"table"`
+	PrimaryKeyColumns []string `json:"primaryKeyColumns"`
+}
+
+// QueryRequest executes a SQL or engine-native command.
+type QueryRequest struct {
+	RequestID     string `json:"requestId,omitempty"`
+	TabID         string `json:"tabId,omitempty"`
+	ConnectionID  string `json:"connectionId"`
+	Database      string `json:"database,omitempty"`
+	Schema        string `json:"schema,omitempty"`
+	SQL           string `json:"sql"`
+	Limit         int    `json:"limit,omitempty"`
+	Offset        int    `json:"offset,omitempty"`
+	AllowWrite    bool   `json:"allowWrite,omitempty"`
+	ConfirmDanger bool   `json:"confirmDanger,omitempty"`
+}
+
+// QueryResult holds tabular or command execution results.
+type QueryResult struct {
+	Columns       []ColumnMeta  `json:"columns"`
+	Rows          [][]CellValue `json:"rows"`
+	RowCount      int           `json:"rowCount"`
+	AffectedRows  int64         `json:"affectedRows"`
+	HasMore       bool          `json:"hasMore"`
+	DurationMs    int64         `json:"durationMs"`
+	ExecutedSQL   string        `json:"executedSql"`
+	StatementRisk string        `json:"statementRisk"`
+	Editable      bool          `json:"editable"`
+	EditTarget    *EditTarget   `json:"editTarget,omitempty"`
+	Warnings      []string      `json:"warnings,omitempty"`
+}
+
+// TableDataRequest fetches paginated, filtered, sorted rows for a table.
+type TableDataRequest struct {
+	RequestID    string `json:"requestId,omitempty"`
+	ConnectionID string `json:"connectionId"`
+	Database     string `json:"database,omitempty"`
+	Schema       string `json:"schema,omitempty"`
+	Table        string `json:"table"`
+	WhereClause  string `json:"whereClause,omitempty"`
+	OrderBy      string `json:"orderBy,omitempty"`
+	Limit        int    `json:"limit,omitempty"`
+	Offset       int    `json:"offset,omitempty"`
+}
+
+// RowMutationKind enumerates staged grid edits.
+type RowMutationKind string
+
+const (
+	MutationInsert RowMutationKind = "insert"
+	MutationUpdate RowMutationKind = "update"
+	MutationDelete RowMutationKind = "delete"
+)
+
+// RowMutation represents one staged row edit from the native data grid.
+type RowMutation struct {
+	Kind       RowMutationKind `json:"kind"`
+	PrimaryKey map[string]any  `json:"primaryKey,omitempty"`
+	Values     map[string]any  `json:"values,omitempty"`
+}
+
+// MutationBatchRequest previews or commits a batch of staged grid edits.
+type MutationBatchRequest struct {
+	ConnectionID string        `json:"connectionId"`
+	Database     string        `json:"database,omitempty"`
+	Schema       string        `json:"schema,omitempty"`
+	Table        string        `json:"table"`
+	Mutations    []RowMutation `json:"mutations"`
+	DryRun       bool          `json:"dryRun,omitempty"`
+}
+
+// MutationBatchResult returns generated SQL previews and execution counts.
+type MutationBatchResult struct {
+	Statements   []string `json:"statements"`
+	AppliedCount int      `json:"appliedCount"`
+	AffectedRows int64    `json:"affectedRows"`
+	DurationMs   int64    `json:"durationMs"`
+}
+
+// HistoryEntry records an executed query.
+type HistoryEntry struct {
+	ID           string    `json:"id"`
+	ConnectionID string    `json:"connectionId"`
+	Database     string    `json:"database,omitempty"`
+	SQL          string    `json:"sql"`
+	DurationMs   int64     `json:"durationMs"`
+	RowCount     int       `json:"rowCount"`
+	Error        string    `json:"error,omitempty"`
+	ExecutedAt   time.Time `json:"executedAt"`
+}
+
+// SavedQuery represents a user-saved SQL snippet or console script.
+type SavedQuery struct {
+	ID           string    `json:"id"`
+	ConnectionID string    `json:"connectionId,omitempty"`
+	Name         string    `json:"name"`
+	Folder       string    `json:"folder,omitempty"`
+	SQL          string    `json:"sql"`
+	UpdatedAt    time.Time `json:"updatedAt"`
+}
+
+// CompletionCatalog provides metadata to power SQL autocomplete in the editor.
+type CompletionCatalog struct {
+	Schemas []string            `json:"schemas"`
+	Tables  []TableInfo         `json:"tables"`
+	Columns map[string][]string `json:"columns"` // table -> column names
+}
+
+// ScriptStatementResult captures the outcome of one statement in a multi-statement script.
+type ScriptStatementResult struct {
+	Index      int          `json:"index"`
+	SQL        string       `json:"sql"`
+	Result     *QueryResult `json:"result,omitempty"`
+	Error      string       `json:"error,omitempty"`
+	DurationMs int64        `json:"durationMs"`
+}
+
+// ScriptResult aggregates results across a multi-statement script execution.
+type ScriptResult struct {
+	Statements      []ScriptStatementResult `json:"statements"`
+	TotalDurationMs int64                   `json:"totalDurationMs"`
+	FailedIndex     *int                    `json:"failedIndex,omitempty"`
+}
+
+// ExplainNode represents one step in a normalized query execution plan tree.
+type ExplainNode struct {
+	ID        string        `json:"id"`
+	Operation string        `json:"operation"`
+	Target    string        `json:"target,omitempty"`
+	Detail    string        `json:"detail,omitempty"`
+	Cost      *float64      `json:"cost,omitempty"`
+	Rows      *int64        `json:"rows,omitempty"`
+	Children  []ExplainNode `json:"children,omitempty"`
+}
+
+// ExplainResult returns both structured plan nodes and raw engine output.
+type ExplainResult struct {
+	Engine     EngineKind    `json:"engine"`
+	SQL        string        `json:"sql"`
+	Nodes      []ExplainNode `json:"nodes"`
+	RawText    string        `json:"rawText"`
+	DurationMs int64         `json:"durationMs"`
+}
+
+// ERTableNode is a table entity inside an ER diagram graph.
+type ERTableNode struct {
+	Schema  string       `json:"schema,omitempty"`
+	Table   string       `json:"table"`
+	Columns []ColumnInfo `json:"columns"`
+	X       float64      `json:"x"`
+	Y       float64      `json:"y"`
+}
+
+// ERRelationEdge is a directed foreign-key edge between two ER tables.
+type ERRelationEdge struct {
+	ID            string   `json:"id"`
+	Name          string   `json:"name"`
+	SourceSchema  string   `json:"sourceSchema,omitempty"`
+	SourceTable   string   `json:"sourceTable"`
+	SourceColumns []string `json:"sourceColumns"`
+	TargetSchema  string   `json:"targetSchema,omitempty"`
+	TargetTable   string   `json:"targetTable"`
+	TargetColumns []string `json:"targetColumns"`
+	OnDelete      string   `json:"onDelete,omitempty"`
+	OnUpdate      string   `json:"onUpdate,omitempty"`
+}
+
+// ERDiagram holds the full entity-relationship graph for a database/schema.
+type ERDiagram struct {
+	Database string           `json:"database,omitempty"`
+	Schema   string           `json:"schema,omitempty"`
+	Nodes    []ERTableNode    `json:"nodes"`
+	Edges    []ERRelationEdge `json:"edges"`
+}
+
+// SchemaDiffTarget identifies one side (source or target) of a schema comparison.
+type SchemaDiffTarget struct {
+	ConnectionID string `json:"connectionId"`
+	Database     string `json:"database,omitempty"`
+	Schema       string `json:"schema,omitempty"`
+}
+
+// SchemaDiffRequest requests a structural comparison between Source and Target.
+type SchemaDiffRequest struct {
+	Source SchemaDiffTarget `json:"source"`
+	Target SchemaDiffTarget `json:"target"`
+}
+
+// ColumnDiffEntry describes one column-level structural difference.
+type ColumnDiffEntry struct {
+	ColumnName string `json:"columnName"`
+	Change     string `json:"change"` // "added" | "removed" | "modified"
+	SourceType string `json:"sourceType,omitempty"`
+	TargetType string `json:"targetType,omitempty"`
+	Detail     string `json:"detail,omitempty"`
+}
+
+// TableDiffEntry describes differences for one table across source and target.
+type TableDiffEntry struct {
+	TableName      string            `json:"tableName"`
+	Change         string            `json:"change"` // "added" | "removed" | "modified" | "unchanged"
+	ColumnDiffs    []ColumnDiffEntry `json:"columnDiffs,omitempty"`
+	MigrationSQL   []string          `json:"migrationSql,omitempty"`
+}
+
+// SchemaDiffResult summarizes all structural differences and target-dialect migration DDL.
+type SchemaDiffResult struct {
+	SourceEngine EngineKind       `json:"sourceEngine"`
+	TargetEngine EngineKind       `json:"targetEngine"`
+	Tables       []TableDiffEntry `json:"tables"`
+	MigrationSQL []string         `json:"migrationSql"`
+	Summary      string           `json:"summary"`
+}
+
+// ObjectSearchHit represents one global search match across connected schemas.
+type ObjectSearchHit struct {
+	ConnectionID   string `json:"connectionId"`
+	ConnectionName string `json:"connectionName"`
+	Database       string `json:"database,omitempty"`
+	Schema         string `json:"schema,omitempty"`
+	Table          string `json:"table"`
+	Column         string `json:"column,omitempty"`
+	Kind           string `json:"kind"` // "TABLE" | "VIEW" | "COLUMN" | "COLLECTION"
+}
+
+// TxStatus reports the state of a tab's manual transaction session.
+type TxStatus struct {
+	TabID          string `json:"tabId"`
+	Active         bool   `json:"active"`
+	StatementCount int    `json:"statementCount"`
+}
+
+// DatabaseObject represents a view, trigger, function, procedure, or sequence.
+type DatabaseObject struct {
+	Name       string `json:"name"`
+	Schema     string `json:"schema,omitempty"`
+	ObjectType string `json:"objectType"` // "VIEW" | "TRIGGER" | "FUNCTION" | "PROCEDURE" | "INDEX"
+	TableName  string `json:"tableName,omitempty"`
+	Definition string `json:"definition,omitempty"`
+}
+
+// TableDesignChange describes a single schema modification in the Table Structure Designer.
+type TableDesignChange struct {
+	Action       string      `json:"action"` // "addColumn" | "dropColumn" | "renameColumn" | "addIndex" | "dropIndex"
+	Column       *ColumnInfo `json:"column,omitempty"`
+	ColumnName   string      `json:"columnName,omitempty"`
+	NewName      string      `json:"newName,omitempty"`
+	IndexName    string      `json:"indexName,omitempty"`
+	IndexColumns []string    `json:"indexColumns,omitempty"`
+	Unique       bool        `json:"unique,omitempty"`
+}
+
+// TableDesignRequest previews or applies a list of TableDesignChanges (or creates a new table).
+type TableDesignRequest struct {
+	ConnectionID string              `json:"connectionId"`
+	Database     string              `json:"database,omitempty"`
+	Schema       string              `json:"schema,omitempty"`
+	Table        string              `json:"table"`
+	CreateNew    bool                `json:"createNew,omitempty"`
+	NewColumns   []ColumnInfo        `json:"newColumns,omitempty"`
+	Changes      []TableDesignChange `json:"changes,omitempty"`
+	DryRun       bool                `json:"dryRun,omitempty"`
+}
+
+// TableDesignResult returns generated DDL statements and execution outcome.
+type TableDesignResult struct {
+	Statements []string `json:"statements"`
+	Applied    bool     `json:"applied"`
+	DurationMs int64    `json:"durationMs"`
+}
+
+// CSVImportRequest imports a CSV file into an existing or newly created table.
+type CSVImportRequest struct {
+	ConnectionID   string            `json:"connectionId"`
+	Database       string            `json:"database,omitempty"`
+	Schema         string            `json:"schema,omitempty"`
+	Table          string            `json:"table"`
+	FilePath       string            `json:"filePath"`
+	HasHeader      bool              `json:"hasHeader"`
+	CreateTable    bool              `json:"createTable,omitempty"`
+	ColumnMapping  map[string]string `json:"columnMapping,omitempty"` // csv header -> table column
+	BatchSize      int               `json:"batchSize,omitempty"`
+}
+
+// CSVImportResult summarizes an import run.
+type CSVImportResult struct {
+	InsertedRows int64  `json:"insertedRows"`
+	DurationMs   int64  `json:"durationMs"`
+	CreatedTable bool   `json:"createdTable"`
+	Table        string `json:"table"`
+}
+
+// DataTransferRequest copies rows from a source table into a target table across connections.
+type DataTransferRequest struct {
+	Source         SchemaDiffTarget `json:"source"`
+	SourceTable    string           `json:"sourceTable"`
+	Target         SchemaDiffTarget `json:"target"`
+	TargetTable    string           `json:"targetTable"`
+	CreateIfNeeded bool             `json:"createIfNeeded,omitempty"`
+	TruncateTarget bool             `json:"truncateTarget,omitempty"`
+	Limit          int              `json:"limit,omitempty"`
+}
+
+// DataTransferResult summarizes a table-to-table migration.
+type DataTransferResult struct {
+	TransferredRows int64    `json:"transferredRows"`
+	DurationMs      int64    `json:"durationMs"`
+	CreatedTable    bool     `json:"createdTable"`
+	Warnings        []string `json:"warnings,omitempty"`
+}
+
+// DataCompareRequest compares rows between two tables by primary key.
+type DataCompareRequest struct {
+	Source      SchemaDiffTarget `json:"source"`
+	SourceTable string           `json:"sourceTable"`
+	Target      SchemaDiffTarget `json:"target"`
+	TargetTable string           `json:"targetTable"`
+	Limit       int              `json:"limit,omitempty"`
+}
+
+// RowDiffEntry captures one row-level difference between source and target.
+type RowDiffEntry struct {
+	KeyDisplay     string            `json:"keyDisplay"`
+	Change         string            `json:"change"` // "onlyInSource" | "onlyInTarget" | "modified"
+	ChangedColumns map[string]string `json:"changedColumns,omitempty"` // col -> "target -> source"
+}
+
+// DataCompareResult summarizes row-level differences and target sync SQL.
+type DataCompareResult struct {
+	OnlyInSource int            `json:"onlyInSource"`
+	OnlyInTarget int            `json:"onlyInTarget"`
+	Modified     int            `json:"modified"`
+	Identical    int            `json:"identical"`
+	Rows         []RowDiffEntry `json:"rows"`
+	SyncSQL      []string       `json:"syncSql"`
+	Summary      string         `json:"summary"`
+}
+
+// RedisKeyDetail holds full inspection data for a Redis key.
+type RedisKeyDetail struct {
+	Key        string            `json:"key"`
+	KeyType    string            `json:"keyType"` // "string" | "hash" | "list" | "set" | "zset"
+	TTLSeconds int64             `json:"ttlSeconds"`
+	StringVal  string            `json:"stringVal,omitempty"`
+	HashVal    map[string]string `json:"hashVal,omitempty"`
+	ListVal    []string          `json:"listVal,omitempty"`
+}
+
+// RedisKeySummary is a lightweight row returned by Redis SCAN.
+type RedisKeySummary struct {
+	Key        string `json:"key"`
+	KeyType    string `json:"keyType"`
+	TTLSeconds int64  `json:"ttlSeconds"`
+}
+
+// SavedTabState persists an open workspace tab across app restarts.
+type SavedTabState struct {
+	ID           string `json:"id"`
+	Kind         string `json:"kind"`
+	Title        string `json:"title"`
+	ConnectionID string `json:"connectionId,omitempty"`
+	Database     string `json:"database,omitempty"`
+	Schema       string `json:"schema,omitempty"`
+	Table        string `json:"table,omitempty"`
+	SQLText      string `json:"sqlText,omitempty"`
+	WhereClause  string `json:"whereClause,omitempty"`
+	OrderBy      string `json:"orderBy,omitempty"`
+	IsSelected   bool   `json:"isSelected,omitempty"`
+	Position     int    `json:"position"`
+}
+
+// DumpDatabaseRequest exports schema DDL and/or row INSERTs for a database into a .sql or .sql.gz file.
+type DumpDatabaseRequest struct {
+	ConnectionID  string   `json:"connectionId"`
+	Database      string   `json:"database,omitempty"`
+	Schema        string   `json:"schema,omitempty"`
+	Tables        []string `json:"tables,omitempty"` // empty = all tables
+	OutputPath    string   `json:"outputPath"`
+	IncludeDDL    bool     `json:"includeDdl"`
+	IncludeData   bool     `json:"includeData"`
+	Gzip          bool     `json:"gzip,omitempty"`
+	MaxRowsPerTbl int      `json:"maxRowsPerTable,omitempty"`
+}
+
+// DumpDatabaseResult summarizes a database dump operation.
+type DumpDatabaseResult struct {
+	OutputPath   string `json:"outputPath"`
+	TableCount   int    `json:"tableCount"`
+	RowCount     int64  `json:"rowCount"`
+	BytesWritten int64  `json:"bytesWritten"`
+	DurationMs   int64  `json:"durationMs"`
+}
+
+// ProcessInfo represents an active database session or running query.
+type ProcessInfo struct {
+	ID         string `json:"id"`
+	User       string `json:"user,omitempty"`
+	Host       string `json:"host,omitempty"`
+	Database   string `json:"database,omitempty"`
+	State      string `json:"state,omitempty"`
+	DurationMs int64  `json:"durationMs,omitempty"`
+	Query      string `json:"query,omitempty"`
+}
+
+// ServerMonitorSnapshot holds live server metrics and active processes.
+type ServerMonitorSnapshot struct {
+	Engine        EngineKind        `json:"engine"`
+	ServerVersion string            `json:"serverVersion,omitempty"`
+	Metrics       map[string]string `json:"metrics"`
+	Processes     []ProcessInfo     `json:"processes"`
+	CapturedAt    string            `json:"capturedAt"`
+}
+
+// MongoDocument represents one JSON-encoded MongoDB document.
+type MongoDocument struct {
+	ID   string `json:"id"`
+	JSON string `json:"json"`
+}
+
+// FilePreviewRequest loads a local CSV or JSON file into an ephemeral SQLite connection for instant SQL querying.
+type FilePreviewRequest struct {
+	FilePath string `json:"filePath"`
+}
+
+// FilePreviewResult describes the instant scratch connection created for a dropped file.
+type FilePreviewResult struct {
+	Connection ConnectionConfig `json:"connection"`
+	TableName  string           `json:"tableName"`
+	RowCount   int64            `json:"rowCount"`
+	InitialSQL string           `json:"initialSql"`
+}
+
+// MockDataRequest generates realistic synthetic rows into a target table.
+type MockDataRequest struct {
+	ConnectionID string `json:"connectionId"`
+	Database     string `json:"database,omitempty"`
+	Schema       string `json:"schema,omitempty"`
+	Table        string `json:"table"`
+	RowCount     int    `json:"rowCount"`
+	Seed         int64  `json:"seed,omitempty"`
+	DryRun       bool   `json:"dryRun,omitempty"`
+}
+
+// MockDataResult summarizes generated mock rows or dry-run SQL statements.
+type MockDataResult struct {
+	Table           string   `json:"table"`
+	InsertedRows    int64    `json:"insertedRows"`
+	PreviewSQL      []string `json:"previewSql,omitempty"`
+	DurationMs      int64    `json:"durationMs"`
+	ReferencedFKs   int      `json:"referencedFks"`
+}
+
+// VisualQueryColumn selects one column (optionally aggregated/aliased) in the Visual Query Builder.
+type VisualQueryColumn struct {
+	Table     string `json:"table"`
+	Column    string `json:"column"`
+	Aggregate string `json:"aggregate,omitempty"` // "" | "COUNT" | "SUM" | "AVG" | "MIN" | "MAX"
+	Alias     string `json:"alias,omitempty"`
+}
+
+// VisualQueryJoin defines a SQL JOIN edge between two tables.
+type VisualQueryJoin struct {
+	JoinType    string `json:"joinType"` // "INNER" | "LEFT" | "RIGHT" | "FULL"
+	LeftTable   string `json:"leftTable"`
+	LeftColumn  string `json:"leftColumn"`
+	RightTable  string `json:"rightTable"`
+	RightColumn string `json:"rightColumn"`
+}
+
+// VisualQueryFilter defines one WHERE predicate in the Visual Query Builder.
+type VisualQueryFilter struct {
+	Connector string `json:"connector,omitempty"` // "AND" | "OR"
+	Table     string `json:"table"`
+	Column    string `json:"column"`
+	Operator  string `json:"operator"` // "=" | "!=" | ">" | ">=" | "<" | "<=" | "LIKE" | "IN" | "IS NULL" | "IS NOT NULL"
+	Value     string `json:"value,omitempty"`
+}
+
+// VisualQueryOrder defines one ORDER BY clause in the Visual Query Builder.
+type VisualQueryOrder struct {
+	Table     string `json:"table"`
+	Column    string `json:"column"`
+	Direction string `json:"direction"` // "ASC" | "DESC"
+}
+
+// VisualQuerySpec is the structured AST for the Visual SQL Query Builder.
+type VisualQuerySpec struct {
+	ConnectionID string              `json:"connectionId"`
+	Database     string              `json:"database,omitempty"`
+	Schema       string              `json:"schema,omitempty"`
+	BaseTable    string              `json:"baseTable"`
+	Distinct     bool                `json:"distinct,omitempty"`
+	Columns      []VisualQueryColumn `json:"columns"`
+	Joins        []VisualQueryJoin   `json:"joins,omitempty"`
+	Filters      []VisualQueryFilter `json:"filters,omitempty"`
+	GroupBy      []string            `json:"groupBy,omitempty"` // "table.col" or "col"
+	Orders       []VisualQueryOrder  `json:"orders,omitempty"`
+	Limit        int                 `json:"limit,omitempty"`
+}
+
+// VisualQueryResult returns the dialect-accurate SQL generated from a VisualQuerySpec.
+type VisualQueryResult struct {
+	SQL string `json:"sql"`
+}
+
+// QueryParameter represents a detected named SQL parameter (:name or {{name}}).
+type QueryParameter struct {
+	Name   string `json:"name"`
+	Syntax string `json:"syntax"` // ":name" | "{{name}}"
+}
+
+// SubstituteParamsRequest binds user-supplied values into a parameterized SQL statement.
+type SubstituteParamsRequest struct {
+	ConnectionID string            `json:"connectionId,omitempty"`
+	SQL          string            `json:"sql"`
+	Values       map[string]string `json:"values"`
+}
+
+// SubstituteParamsResult returns the bound executable SQL.
+type SubstituteParamsResult struct {
+	SQL string `json:"sql"`
+}
+
+// ExportQueryRequest streams query or table results directly to disk in CSV, JSON, NDJSON, SQL INSERT, or Markdown format.
+type ExportQueryRequest struct {
+	ConnectionID string `json:"connectionId"`
+	Database     string `json:"database,omitempty"`
+	Schema       string `json:"schema,omitempty"`
+	Table        string `json:"table,omitempty"`
+	SQL          string `json:"sql"`
+	Format       string `json:"format"` // "csv" | "json" | "ndjson" | "sql" | "markdown"
+	OutputPath   string `json:"outputPath"`
+	Limit        int    `json:"limit,omitempty"`
+}
+
+// ExportQueryResult summarizes a disk export run.
+type ExportQueryResult struct {
+	OutputPath   string `json:"outputPath"`
+	Format       string `json:"format"`
+	RowCount     int    `json:"rowCount"`
+	BytesWritten int64  `json:"bytesWritten"`
+	DurationMs   int64  `json:"durationMs"`
+}
+
+// TableStats reports quick maintenance metrics for a table.
+type TableStats struct {
+	Table       string `json:"table"`
+	ExactRows   int64  `json:"exactRows"`
+	ColumnCount int    `json:"columnCount"`
+	IndexCount  int    `json:"indexCount"`
+	FKCount     int    `json:"fkCount"`
+}
+
+

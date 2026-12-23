@@ -1,0 +1,248 @@
+import SwiftUI
+
+/// Specialized native macOS 26 Liquid Glass Redis Key Browser & Value/TTL Editor.
+public struct RedisBrowserView: View {
+    @Bindable public var state: AppState
+    @Bindable public var tab: WorkspaceTab
+
+    @LocalState private var pattern: String = "*"
+    @LocalState private var keys: [RedisKeySummary] = []
+    @LocalState private var selectedKey: String?
+    @LocalState private var detail: RedisKeyDetail?
+    @LocalState private var editValue: String = ""
+    @LocalState private var editTTL: String = "-1"
+    @LocalState private var showNewKeySheet: Bool = false
+    @LocalState private var newKeyName: String = ""
+    @LocalState private var newKeyValue: String = ""
+    @LocalState private var newKeyTTL: String = "-1"
+    @LocalState private var errorMessage: String?
+
+    public init(state: AppState, tab: WorkspaceTab) {
+        self.state = state
+        self.tab = tab
+    }
+
+    public var body: some View {
+        VStack(spacing: 8) {
+            HStack(spacing: 8) {
+                HStack(spacing: 6) {
+                    Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
+                    TextField("Key pattern (e.g. session:*)", text: $pattern)
+                        .textFieldStyle(.plain)
+                        .font(.system(size: 12, design: .monospaced))
+                        .onSubmit { Task { await scan() } }
+                }
+                .padding(.horizontal, 10)
+                .frame(height: 28)
+                .glassEffect(.regular, in: .capsule)
+
+                GlassEffectContainer(spacing: 6) {
+                    HStack(spacing: 6) {
+                        Button {
+                            Task { await scan() }
+                        } label: {
+                            Image(systemName: "arrow.clockwise")
+                                .frame(width: 28, height: 28)
+                        }
+                        .buttonStyle(.plain)
+                        .glassEffect(.regular.interactive(), in: .circle)
+
+                        Button {
+                            showNewKeySheet = true
+                        } label: {
+                            Label("New Key", systemImage: "plus")
+                                .font(.system(size: 11.5, weight: .medium))
+                                .padding(.horizontal, 10)
+                                .frame(height: 28)
+                        }
+                        .buttonStyle(.plain)
+                        .glassEffect(.regular.tint(TawonTheme.runGreen.opacity(0.25)).interactive(), in: .capsule)
+                    }
+                }
+            }
+            .frame(height: 30)
+
+            if let err = errorMessage {
+                Text(err).font(.caption.monospaced()).foregroundStyle(TawonTheme.prodRed)
+            }
+
+            HSplitView {
+                // Left: Key list
+                List(keys, selection: $selectedKey) { item in
+                    HStack(spacing: 6) {
+                        Text(item.keyType.uppercased())
+                            .font(.system(size: 9, weight: .bold, design: .monospaced))
+                            .padding(.horizontal, 5)
+                            .padding(.vertical, 1)
+                            .background(typeColor(item.keyType).opacity(0.2), in: Capsule())
+                            .foregroundStyle(typeColor(item.keyType))
+                        Text(item.key)
+                            .font(.system(size: 12, design: .monospaced))
+                            .lineLimit(1)
+                        Spacer()
+                        if item.ttlSeconds >= 0 {
+                            Text("\(item.ttlSeconds)s")
+                                .font(.system(size: 10, design: .monospaced))
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                    .tag(item.key)
+                }
+                .frame(minWidth: 240, idealWidth: 300)
+                .onChange(of: selectedKey) { _, newKey in
+                    if let newKey {
+                        Task { await loadDetail(key: newKey) }
+                    }
+                }
+
+                // Right: Key Inspector & Editor
+                VStack(alignment: .leading, spacing: 12) {
+                    if let d = detail {
+                        HStack {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(d.key).font(.system(size: 14, weight: .semibold, design: .monospaced))
+                                Text("Type: \(d.keyType.uppercased()) • TTL: \(d.ttlSeconds < 0 ? "No expiry" : "\(d.ttlSeconds)s")")
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                            }
+                            Spacer()
+                            HStack(spacing: 6) {
+                                TextField("TTL (s)", text: $editTTL)
+                                    .textFieldStyle(.roundedBorder)
+                                    .frame(width: 75)
+                                Button("Set TTL") {
+                                    Task {
+                                        if let cid = tab.connectionId {
+                                            try? await state.redisSetTTL(connectionId: cid, key: d.key, ttlSeconds: Int64(editTTL) ?? -1)
+                                            await loadDetail(key: d.key)
+                                        }
+                                    }
+                                }
+                                .buttonStyle(.glass)
+                                .controlSize(.small)
+
+                                Button("Delete", role: .destructive) {
+                                    Task {
+                                        if let cid = tab.connectionId {
+                                            try? await state.redisDeleteKey(connectionId: cid, key: d.key)
+                                            detail = nil
+                                            selectedKey = nil
+                                            await scan()
+                                        }
+                                    }
+                                }
+                                .buttonStyle(.glass)
+                                .controlSize(.small)
+                            }
+                        }
+
+                        Divider()
+
+                        if d.keyType == "string" {
+                            TextEditor(text: $editValue)
+                                .font(.system(size: 12.5, design: .monospaced))
+                                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                            HStack {
+                                Spacer()
+                                Button("Save Value") {
+                                    Task {
+                                        if let cid = tab.connectionId {
+                                            try? await state.redisSetKey(connectionId: cid, key: d.key, value: editValue, ttlSeconds: Int64(editTTL) ?? -1)
+                                            state.statusMessage = "Saved Redis key \(d.key)"
+                                        }
+                                    }
+                                }
+                                .buttonStyle(.glassProminent)
+                            }
+                        } else if let hash = d.hashVal {
+                            List(hash.sorted(by: { $0.key < $1.key }), id: \.key) { k, v in
+                                HStack {
+                                    Text(k).font(.system(size: 12, weight: .semibold, design: .monospaced))
+                                    Spacer()
+                                    Text(v).font(.system(size: 12, design: .monospaced)).foregroundStyle(.secondary)
+                                }
+                            }
+                        } else if let items = d.listVal {
+                            List(Array(items.enumerated()), id: \.offset) { idx, val in
+                                HStack {
+                                    Text("#\(idx)").font(.caption.monospaced()).foregroundStyle(.secondary)
+                                    Text(val).font(.system(size: 12, design: .monospaced))
+                                }
+                            }
+                        }
+                    } else {
+                        Text("Select a Redis key to inspect or edit its value and TTL.")
+                            .foregroundStyle(.secondary)
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    }
+                }
+                .padding(14)
+                .frame(minWidth: 340)
+            }
+            .background(TawonTheme.canvasBg, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(TawonTheme.cardStroke, lineWidth: 0.75))
+        }
+        .task { await scan() }
+        .sheet(isPresented: $showNewKeySheet) {
+            VStack(spacing: 12) {
+                Text("New Redis String Key").font(.headline)
+                Form {
+                    TextField("Key", text: $newKeyName)
+                    TextField("Value", text: $newKeyValue)
+                    TextField("TTL seconds (-1 = none)", text: $newKeyTTL)
+                }
+                .formStyle(.grouped)
+                HStack {
+                    Spacer()
+                    Button("Cancel") { showNewKeySheet = false }.buttonStyle(.glass)
+                    Button("Create") {
+                        Task {
+                            if let cid = tab.connectionId, !newKeyName.isEmpty {
+                                try? await state.redisSetKey(connectionId: cid, key: newKeyName, value: newKeyValue, ttlSeconds: Int64(newKeyTTL) ?? -1)
+                                showNewKeySheet = false
+                                newKeyName = ""
+                                newKeyValue = ""
+                                await scan()
+                            }
+                        }
+                    }
+                    .buttonStyle(.glassProminent)
+                }
+            }
+            .padding(16)
+            .frame(width: 420, height: 260)
+        }
+    }
+
+    private func scan() async {
+        guard let cid = tab.connectionId else { return }
+        errorMessage = nil
+        do {
+            keys = try await state.redisScanKeys(connectionId: cid, pattern: pattern)
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    private func loadDetail(key: String) async {
+        guard let cid = tab.connectionId else { return }
+        do {
+            let d = try await state.redisGetKey(connectionId: cid, key: key)
+            detail = d
+            editValue = d.stringVal ?? ""
+            editTTL = "\(d.ttlSeconds)"
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    private func typeColor(_ t: String) -> Color {
+        switch t.lowercased() {
+        case "string": return TawonTheme.runGreen
+        case "hash": return TawonTheme.explainCyan
+        case "list": return TawonTheme.warningAmber
+        case "set", "zset": return Color(hex: 0xBF5AF2)
+        default: return .secondary
+        }
+    }
+}

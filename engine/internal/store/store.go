@@ -1,0 +1,355 @@
+package store
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"fmt"
+	"os"
+	"path/filepath"
+	"time"
+
+	"github.com/google/uuid"
+	_ "modernc.org/sqlite"
+
+	"github.com/tawon-app/tawon/engine/internal/types"
+)
+
+// Store persists workspace metadata (connections without secrets, query history, saved queries)
+// in a local SQLite database.
+type Store struct {
+	db *sql.DB
+}
+
+// Open initializes the local workspace metadata SQLite database inside dataDir.
+func Open(dataDir string) (*Store, error) {
+	if err := os.MkdirAll(dataDir, 0o700); err != nil {
+		return nil, fmt.Errorf("create data dir %q: %w", dataDir, err)
+	}
+	dbPath := filepath.Join(dataDir, "workspace.sqlite")
+	dsn := fmt.Sprintf("file:%s?_pragma=journal_mode(WAL)&_pragma=foreign_keys(ON)&_pragma=busy_timeout(5000)", dbPath)
+	db, err := sql.Open("sqlite", dsn)
+	if err != nil {
+		return nil, fmt.Errorf("open workspace store: %w", err)
+	}
+	db.SetMaxOpenConns(1)
+
+	s := &Store{db: db}
+	if err := s.migrate(); err != nil {
+		_ = db.Close()
+		return nil, err
+	}
+	return s, nil
+}
+
+// Close closes the workspace database.
+func (s *Store) Close() error {
+	return s.db.Close()
+}
+
+func (s *Store) migrate() error {
+	const schema = `
+CREATE TABLE IF NOT EXISTS connections (
+    id TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    engine TEXT NOT NULL,
+    payload_json TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS query_history (
+    id TEXT PRIMARY KEY,
+    connection_id TEXT NOT NULL,
+    database_name TEXT NOT NULL DEFAULT '',
+    sql_text TEXT NOT NULL,
+    duration_ms INTEGER NOT NULL DEFAULT 0,
+    row_count INTEGER NOT NULL DEFAULT 0,
+    error_text TEXT NOT NULL DEFAULT '',
+    executed_at TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_query_history_executed_at ON query_history(executed_at DESC);
+
+CREATE TABLE IF NOT EXISTS saved_queries (
+    id TEXT PRIMARY KEY,
+    connection_id TEXT NOT NULL DEFAULT '',
+    name TEXT NOT NULL,
+    folder TEXT NOT NULL DEFAULT '',
+    sql_text TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS workspace_tabs (
+    id TEXT PRIMARY KEY,
+    kind TEXT NOT NULL,
+    title TEXT NOT NULL,
+    connection_id TEXT NOT NULL DEFAULT '',
+    database_name TEXT NOT NULL DEFAULT '',
+    schema_name TEXT NOT NULL DEFAULT '',
+    table_name TEXT NOT NULL DEFAULT '',
+    sql_text TEXT NOT NULL DEFAULT '',
+    where_clause TEXT NOT NULL DEFAULT '',
+    order_by TEXT NOT NULL DEFAULT '',
+    is_selected INTEGER NOT NULL DEFAULT 0,
+    position INTEGER NOT NULL DEFAULT 0
+);
+`
+	if _, err := s.db.Exec(schema); err != nil {
+		return fmt.Errorf("migrate workspace schema: %w", err)
+	}
+	return nil
+}
+
+// ListConnections returns all saved connections (without secrets).
+func (s *Store) ListConnections(ctx context.Context) ([]types.ConnectionConfig, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT payload_json FROM connections ORDER BY name ASC`)
+	if err != nil {
+		return nil, fmt.Errorf("list connections: %w", err)
+	}
+	defer rows.Close()
+
+	out := make([]types.ConnectionConfig, 0)
+	for rows.Next() {
+		var raw string
+		if err := rows.Scan(&raw); err != nil {
+			return nil, fmt.Errorf("scan connection: %w", err)
+		}
+		var cfg types.ConnectionConfig
+		if err := json.Unmarshal([]byte(raw), &cfg); err != nil {
+			return nil, fmt.Errorf("unmarshal connection: %w", err)
+		}
+		out = append(out, cfg)
+	}
+	return out, rows.Err()
+}
+
+// GetConnection fetches one saved connection by ID.
+func (s *Store) GetConnection(ctx context.Context, id string) (*types.ConnectionConfig, error) {
+	var raw string
+	err := s.db.QueryRowContext(ctx, `SELECT payload_json FROM connections WHERE id = ?`, id).Scan(&raw)
+	if err != nil {
+		return nil, fmt.Errorf("get connection %q: %w", id, err)
+	}
+	var cfg types.ConnectionConfig
+	if err := json.Unmarshal([]byte(raw), &cfg); err != nil {
+		return nil, fmt.Errorf("unmarshal connection %q: %w", id, err)
+	}
+	return &cfg, nil
+}
+
+// SaveConnection upserts a redacted ConnectionConfig into local storage.
+func (s *Store) SaveConnection(ctx context.Context, cfg types.ConnectionConfig) (types.ConnectionConfig, error) {
+	now := time.Now().UTC()
+	if cfg.ID == "" {
+		cfg.ID = uuid.NewString()
+	}
+	if cfg.CreatedAt.IsZero() {
+		cfg.CreatedAt = now
+	}
+	cfg.UpdatedAt = now
+
+	redacted := cfg.Redacted()
+	raw, err := json.Marshal(redacted)
+	if err != nil {
+		return types.ConnectionConfig{}, fmt.Errorf("marshal connection: %w", err)
+	}
+
+	_, err = s.db.ExecContext(ctx, `
+INSERT INTO connections (id, name, engine, payload_json, created_at, updated_at)
+VALUES (?, ?, ?, ?, ?, ?)
+ON CONFLICT(id) DO UPDATE SET
+    name = excluded.name,
+    engine = excluded.engine,
+    payload_json = excluded.payload_json,
+    updated_at = excluded.updated_at
+`, redacted.ID, redacted.Name, string(redacted.Engine), string(raw), redacted.CreatedAt.Format(time.RFC3339Nano), redacted.UpdatedAt.Format(time.RFC3339Nano))
+	if err != nil {
+		return types.ConnectionConfig{}, fmt.Errorf("upsert connection: %w", err)
+	}
+	return redacted, nil
+}
+
+// DeleteConnection removes a saved connection.
+func (s *Store) DeleteConnection(ctx context.Context, id string) error {
+	_, err := s.db.ExecContext(ctx, `DELETE FROM connections WHERE id = ?`, id)
+	if err != nil {
+		return fmt.Errorf("delete connection %q: %w", id, err)
+	}
+	return nil
+}
+
+// RecordHistory inserts a query execution record.
+func (s *Store) RecordHistory(ctx context.Context, entry types.HistoryEntry) error {
+	if entry.ID == "" {
+		entry.ID = uuid.NewString()
+	}
+	if entry.ExecutedAt.IsZero() {
+		entry.ExecutedAt = time.Now().UTC()
+	}
+	_, err := s.db.ExecContext(ctx, `
+INSERT INTO query_history (id, connection_id, database_name, sql_text, duration_ms, row_count, error_text, executed_at)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+`, entry.ID, entry.ConnectionID, entry.Database, entry.SQL, entry.DurationMs, entry.RowCount, entry.Error, entry.ExecutedAt.Format(time.RFC3339Nano))
+	if err != nil {
+		return fmt.Errorf("record history: %w", err)
+	}
+	return nil
+}
+
+// ListHistory returns recent query history entries, optionally filtered by connectionID.
+func (s *Store) ListHistory(ctx context.Context, connectionID string, limit int) ([]types.HistoryEntry, error) {
+	if limit <= 0 {
+		limit = 100
+	}
+	var (
+		rows *sql.Rows
+		err  error
+	)
+	if connectionID != "" {
+		rows, err = s.db.QueryContext(ctx, `
+SELECT id, connection_id, database_name, sql_text, duration_ms, row_count, error_text, executed_at
+FROM query_history WHERE connection_id = ? ORDER BY executed_at DESC LIMIT ?`, connectionID, limit)
+	} else {
+		rows, err = s.db.QueryContext(ctx, `
+SELECT id, connection_id, database_name, sql_text, duration_ms, row_count, error_text, executed_at
+FROM query_history ORDER BY executed_at DESC LIMIT ?`, limit)
+	}
+	if err != nil {
+		return nil, fmt.Errorf("list history: %w", err)
+	}
+	defer rows.Close()
+
+	out := make([]types.HistoryEntry, 0)
+	for rows.Next() {
+		var (
+			e  types.HistoryEntry
+			ts string
+		)
+		if err := rows.Scan(&e.ID, &e.ConnectionID, &e.Database, &e.SQL, &e.DurationMs, &e.RowCount, &e.Error, &ts); err != nil {
+			return nil, fmt.Errorf("scan history: %w", err)
+		}
+		e.ExecutedAt, _ = time.Parse(time.RFC3339Nano, ts)
+		out = append(out, e)
+	}
+	return out, rows.Err()
+}
+
+// SaveQuery upserts a saved SQL snippet.
+func (s *Store) SaveQuery(ctx context.Context, q types.SavedQuery) (types.SavedQuery, error) {
+	if q.ID == "" {
+		q.ID = uuid.NewString()
+	}
+	q.UpdatedAt = time.Now().UTC()
+	_, err := s.db.ExecContext(ctx, `
+INSERT INTO saved_queries (id, connection_id, name, folder, sql_text, updated_at)
+VALUES (?, ?, ?, ?, ?, ?)
+ON CONFLICT(id) DO UPDATE SET
+    connection_id = excluded.connection_id,
+    name = excluded.name,
+    folder = excluded.folder,
+    sql_text = excluded.sql_text,
+    updated_at = excluded.updated_at
+`, q.ID, q.ConnectionID, q.Name, q.Folder, q.SQL, q.UpdatedAt.Format(time.RFC3339Nano))
+	if err != nil {
+		return types.SavedQuery{}, fmt.Errorf("save query: %w", err)
+	}
+	return q, nil
+}
+
+// ListSavedQueries returns saved SQL snippets.
+func (s *Store) ListSavedQueries(ctx context.Context) ([]types.SavedQuery, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT id, connection_id, name, folder, sql_text, updated_at FROM saved_queries ORDER BY updated_at DESC`)
+	if err != nil {
+		return nil, fmt.Errorf("list saved queries: %w", err)
+	}
+	defer rows.Close()
+
+	out := make([]types.SavedQuery, 0)
+	for rows.Next() {
+		var (
+			q  types.SavedQuery
+			ts string
+		)
+		if err := rows.Scan(&q.ID, &q.ConnectionID, &q.Name, &q.Folder, &q.SQL, &ts); err != nil {
+			return nil, fmt.Errorf("scan saved query: %w", err)
+		}
+		q.UpdatedAt, _ = time.Parse(time.RFC3339Nano, ts)
+		out = append(out, q)
+	}
+	return out, rows.Err()
+}
+
+// SaveTabs atomically replaces the persisted open workspace tabs.
+func (s *Store) SaveTabs(ctx context.Context, tabs []types.SavedTabState) error {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("begin save tabs: %w", err)
+	}
+	if _, err := tx.ExecContext(ctx, `DELETE FROM workspace_tabs`); err != nil {
+		_ = tx.Rollback()
+		return fmt.Errorf("clear workspace tabs: %w", err)
+	}
+	stmt, err := tx.PrepareContext(ctx, `
+INSERT INTO workspace_tabs (
+    id, kind, title, connection_id, database_name, schema_name, table_name,
+    sql_text, where_clause, order_by, is_selected, position
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+	if err != nil {
+		_ = tx.Rollback()
+		return fmt.Errorf("prepare save tabs: %w", err)
+	}
+	defer stmt.Close()
+
+	for i, t := range tabs {
+		sel := 0
+		if t.IsSelected {
+			sel = 1
+		}
+		pos := t.Position
+		if pos == 0 {
+			pos = i
+		}
+		if _, err := stmt.ExecContext(ctx,
+			t.ID, t.Kind, t.Title, t.ConnectionID, t.Database, t.Schema, t.Table,
+			t.SQLText, t.WhereClause, t.OrderBy, sel, pos,
+		); err != nil {
+			_ = tx.Rollback()
+			return fmt.Errorf("insert workspace tab %q: %w", t.ID, err)
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("commit save tabs: %w", err)
+	}
+	return nil
+}
+
+// LoadTabs loads previously persisted workspace tabs ordered by position.
+func (s *Store) LoadTabs(ctx context.Context) ([]types.SavedTabState, error) {
+	rows, err := s.db.QueryContext(ctx, `
+SELECT id, kind, title, connection_id, database_name, schema_name, table_name,
+       sql_text, where_clause, order_by, is_selected, position
+FROM workspace_tabs
+ORDER BY position ASC`)
+	if err != nil {
+		return nil, fmt.Errorf("load workspace tabs: %w", err)
+	}
+	defer rows.Close()
+
+	out := make([]types.SavedTabState, 0)
+	for rows.Next() {
+		var (
+			t   types.SavedTabState
+			sel int
+		)
+		if err := rows.Scan(
+			&t.ID, &t.Kind, &t.Title, &t.ConnectionID, &t.Database, &t.Schema, &t.Table,
+			&t.SQLText, &t.WhereClause, &t.OrderBy, &sel, &t.Position,
+		); err != nil {
+			return nil, fmt.Errorf("scan workspace tab: %w", err)
+		}
+		t.IsSelected = sel != 0
+		out = append(out, t)
+	}
+	return out, rows.Err()
+}

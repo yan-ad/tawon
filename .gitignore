@@ -1,0 +1,21 @@
+# OS & IDE
+.DS_Store
+.idea/
+.vscode/
+*.swp
+
+# Build artifacts
+/bin/
+/build/
+/dist/
+*.app/
+/engine/tawon-engine
+/app/.build/
+/app/.swiftpm/
+
+# Local runtime & test databases
+*.sqlite
+*.sqlite-wal
+*.sqlite-shm
+/tmp/
+/data/
