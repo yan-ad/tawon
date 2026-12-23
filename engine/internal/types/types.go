@@ -938,5 +938,82 @@ type RenameTableRequest struct {
 	NewName      string `json:"newName"`
 }
 
+// LineageNode represents a source table, CTE, view/target table, or query output in column lineage.
+type LineageNode struct {
+	ID      string   `json:"id"`
+	Label   string   `json:"label"`
+	Kind    string   `json:"kind"` // "source_table" | "cte" | "target" | "output"
+	Columns []string `json:"columns"`
+}
+
+// LineageEdge traces one column dependency from a source node to a downstream node.
+type LineageEdge struct {
+	SourceNode   string `json:"sourceNode"`
+	SourceColumn string `json:"sourceColumn"`
+	TargetNode   string `json:"targetNode"`
+	TargetColumn string `json:"targetColumn"`
+	Expression   string `json:"expression"`
+	Transform    string `json:"transform"` // "direct" | "alias" | "expression" | "aggregate"
+}
+
+// LineageGraph captures the complete column-level lineage of a SQL query.
+type LineageGraph struct {
+	TargetObject string        `json:"targetObject,omitempty"`
+	Nodes        []LineageNode `json:"nodes"`
+	Edges        []LineageEdge `json:"edges"`
+}
+
+// PinnedItem stores a user-pinned table, view, or object in the sidebar.
+type PinnedItem struct {
+	ID           string    `json:"id"`
+	ConnectionID string    `json:"connectionId"`
+	Database     string    `json:"database,omitempty"`
+	Schema       string    `json:"schema,omitempty"`
+	Name         string    `json:"name"`
+	Kind         string    `json:"kind"` // "table" | "view" | "object"
+	PinnedAt     time.Time `json:"pinnedAt"`
+}
+
+// NamespaceDDLRequest creates or drops a database or schema.
+type NamespaceDDLRequest struct {
+	ConnectionID string `json:"connectionId"`
+	Database     string `json:"database,omitempty"`
+	Schema       string `json:"schema,omitempty"`
+	Action       string `json:"action"` // "create_database" | "drop_database" | "create_schema" | "drop_schema"
+	Name         string `json:"name"`
+}
+
+// SSHConfigHost represents one discovered Host entry parsed from ~/.ssh/config.
+type SSHConfigHost struct {
+	Alias        string `json:"alias"`
+	HostName     string `json:"hostName"`
+	Port         int    `json:"port"`
+	User         string `json:"user,omitempty"`
+	IdentityFile string `json:"identityFile,omitempty"`
+	ProxyJump    string `json:"proxyJump,omitempty"`
+}
+
+// ExternalImportResult summarizes profiles imported from DBeaver or Navicat.
+type ExternalImportResult struct {
+	Format      string             `json:"format"` // "dbeaver" | "navicat"
+	Imported    int                `json:"imported"`
+	Connections []ConnectionConfig `json:"connections"`
+	Warnings    []string           `json:"warnings,omitempty"`
+}
+
+// VaultImportResult summarizes items restored from an encrypted .tawonvault bundle.
+type VaultImportResult struct {
+	ConnectionsImported int `json:"connectionsImported"`
+	SnippetsImported    int `json:"snippetsImported"`
+	SettingsRestored    bool `json:"settingsRestored"`
+}
+
+// RedisCommandResult returns formatted output from an interactive Redis console command.
+type RedisCommandResult struct {
+	Command    string `json:"command"`
+	Output     string `json:"output"`
+	DurationMs int64  `json:"durationMs"`
+}
+
 
 

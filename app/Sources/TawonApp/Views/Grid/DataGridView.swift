@@ -9,6 +9,8 @@ public struct NativeDataGridView: NSViewRepresentable {
     public let stagedEdits: [String: StagedCellEdit]
     public let stagedDeletes: Set<Int>
     public let relations: [TableRelationLink]
+    public let hiddenColumns: Set<String>
+    public let nullDisplayLabel: String
     public let onSelectCell: (Int, Int) -> Void
     public let onEditCell: (Int, Int, String, String?) -> Void
     public let onToggleDeleteRow: (Int) -> Void
@@ -20,6 +22,8 @@ public struct NativeDataGridView: NSViewRepresentable {
         stagedEdits: [String: StagedCellEdit],
         stagedDeletes: Set<Int> = [],
         relations: [TableRelationLink] = [],
+        hiddenColumns: Set<String> = [],
+        nullDisplayLabel: String = "NULL",
         onSelectCell: @escaping (Int, Int) -> Void,
         onEditCell: @escaping (Int, Int, String, String?) -> Void,
         onToggleDeleteRow: @escaping (Int) -> Void = { _ in },
@@ -30,6 +34,8 @@ public struct NativeDataGridView: NSViewRepresentable {
         self.stagedEdits = stagedEdits
         self.stagedDeletes = stagedDeletes
         self.relations = relations
+        self.hiddenColumns = hiddenColumns
+        self.nullDisplayLabel = nullDisplayLabel
         self.onSelectCell = onSelectCell
         self.onEditCell = onEditCell
         self.onToggleDeleteRow = onToggleDeleteRow
@@ -109,7 +115,7 @@ public struct NativeDataGridView: NSViewRepresentable {
             menu.removeAllItems()
             guard let tv = tableView else { return }
             let row = tv.clickedRow
-            let col = tv.clickedColumn - 1
+            let col = resolvedColumnIndex(forTableColumnIndex: tv.clickedColumn)
             guard row >= 0, row < parent.result.rows.count else { return }
 
             if col >= 0, col < parent.result.columns.count {
@@ -132,7 +138,19 @@ public struct NativeDataGridView: NSViewRepresentable {
                     let filterLike = NSMenuItem(title: "Filter WHERE \(colName) LIKE '%…%'", action: #selector(ctxFilterLike), keyEquivalent: "")
                     filterLike.target = self
                     menu.addItem(filterLike)
+
+                    let filterNotLike = NSMenuItem(title: "Exclude WHERE \(colName) NOT LIKE '%…%'", action: #selector(ctxFilterNotLike), keyEquivalent: "")
+                    filterNotLike.target = self
+                    menu.addItem(filterNotLike)
                 }
+
+                let filterNull = NSMenuItem(title: "Filter WHERE \(colName) IS NULL", action: #selector(ctxFilterIsNull), keyEquivalent: "")
+                filterNull.target = self
+                menu.addItem(filterNull)
+
+                let filterNotNull = NSMenuItem(title: "Filter WHERE \(colName) IS NOT NULL", action: #selector(ctxFilterIsNotNull), keyEquivalent: "")
+                filterNotNull.target = self
+                menu.addItem(filterNotNull)
 
                 // Bidirectional Foreign-Key Row Jump items
                 if cell.kind != .null {
@@ -165,6 +183,10 @@ public struct NativeDataGridView: NSViewRepresentable {
             copyMD.target = self
             menu.addItem(copyMD)
 
+            let autoFit = NSMenuItem(title: "Auto-Fit All Columns", action: #selector(ctxAutoFitColumns), keyEquivalent: "")
+            autoFit.target = self
+            menu.addItem(autoFit)
+
             if parent.result.editable {
                 menu.addItem(.separator())
                 let isDeleted = parent.stagedDeletes.contains(row)
@@ -178,10 +200,17 @@ public struct NativeDataGridView: NSViewRepresentable {
             }
         }
 
+        private func resolvedColumnIndex(forTableColumnIndex tableColIdx: Int) -> Int {
+            guard let tv = tableView, tableColIdx >= 0, tableColIdx < tv.tableColumns.count else { return -1 }
+            let id = tv.tableColumns[tableColIdx].identifier.rawValue
+            guard id.hasPrefix("col_"), let idx = Int(id.dropFirst(4)) else { return -1 }
+            return idx
+        }
+
         private func clickedCoordinates() -> (row: Int, col: Int)? {
             guard let tv = tableView else { return nil }
             let r = tv.clickedRow
-            let c = tv.clickedColumn - 1
+            let c = resolvedColumnIndex(forTableColumnIndex: tv.clickedColumn)
             guard r >= 0, r < parent.result.rows.count else { return nil }
             return (r, c)
         }
@@ -212,6 +241,33 @@ public struct NativeDataGridView: NSViewRepresentable {
             let colName = parent.result.columns[c].name
             let val = parent.result.rows[r][c].display.replacingOccurrences(of: "'", with: "''")
             parent.onQuickFilter("\(colName) LIKE '%\(val)%'")
+        }
+
+        @objc private func ctxFilterNotLike() {
+            guard let (r, c) = clickedCoordinates(), c >= 0, c < parent.result.columns.count else { return }
+            let colName = parent.result.columns[c].name
+            let val = parent.result.rows[r][c].display.replacingOccurrences(of: "'", with: "''")
+            parent.onQuickFilter("\(colName) NOT LIKE '%\(val)%'")
+        }
+
+        @objc private func ctxFilterIsNull() {
+            guard let (_, c) = clickedCoordinates(), c >= 0, c < parent.result.columns.count else { return }
+            parent.onQuickFilter("\(parent.result.columns[c].name) IS NULL")
+        }
+
+        @objc private func ctxFilterIsNotNull() {
+            guard let (_, c) = clickedCoordinates(), c >= 0, c < parent.result.columns.count else { return }
+            parent.onQuickFilter("\(parent.result.columns[c].name) IS NOT NULL")
+        }
+
+        @objc private func ctxAutoFitColumns() {
+            guard let tv = tableView else { return }
+            for col in tv.tableColumns {
+                let raw = col.identifier.rawValue
+                if raw.hasPrefix("col_"), let idx = Int(raw.dropFirst(4)) {
+                    col.width = computeColumnWidth(index: idx, title: col.title)
+                }
+            }
         }
 
         @objc private func ctxJumpRelation(_ sender: NSMenuItem) {
@@ -270,7 +326,7 @@ public struct NativeDataGridView: NSViewRepresentable {
         }
 
         func syncColumns(in tableView: NSTableView) {
-            let newSig = parent.result.columns.map { "\($0.name)|\($0.dataType)|\($0.primaryKey ?? false)" }
+            let newSig = parent.result.columns.map { "\($0.name)|\($0.dataType)|\($0.primaryKey ?? false)|\(parent.hiddenColumns.contains($0.name))" }
             guard newSig != currentColumnSignature else { return }
             currentColumnSignature = newSig
 
@@ -286,6 +342,7 @@ public struct NativeDataGridView: NSViewRepresentable {
             tableView.addTableColumn(rowCol)
 
             for (idx, meta) in parent.result.columns.enumerated() {
+                if parent.hiddenColumns.contains(meta.name) { continue }
                 let col = NSTableColumn(identifier: NSUserInterfaceItemIdentifier("col_\(idx)"))
                 let pkBadge = (meta.primaryKey == true) ? "🔑 " : ""
                 col.title = "\(pkBadge)\(meta.name)"
@@ -379,7 +436,7 @@ public struct NativeDataGridView: NSViewRepresentable {
             }
 
             if let staged {
-                tf.stringValue = staged.newValue ?? "NULL"
+                tf.stringValue = staged.newValue ?? parent.nullDisplayLabel
                 tf.font = NSFont.monospacedSystemFont(ofSize: 12, weight: .medium)
                 tf.textColor = staged.newValue == nil ? NSColor.tertiaryLabelColor : NSColor.labelColor
                 cellView.wantsLayer = true
@@ -387,7 +444,7 @@ public struct NativeDataGridView: NSViewRepresentable {
                 cellView.layer?.cornerRadius = 3
             } else {
                 cellView.wantsLayer = false
-                tf.stringValue = cell.display
+                tf.stringValue = cell.kind == .null ? parent.nullDisplayLabel : cell.display
                 switch cell.kind {
                 case .null:
                     tf.font = NSFontManager.shared.convert(NSFont.monospacedSystemFont(ofSize: 11.5, weight: .regular), toHaveTrait: .italicFontMask)
@@ -420,7 +477,7 @@ public struct NativeDataGridView: NSViewRepresentable {
 
         @objc func handleClick(_ sender: NSTableView) {
             let row = sender.clickedRow
-            let col = sender.clickedColumn - 1
+            let col = resolvedColumnIndex(forTableColumnIndex: sender.clickedColumn)
             if row >= 0 && col >= 0 && col < parent.result.columns.count {
                 parent.onSelectCell(row, col)
             }

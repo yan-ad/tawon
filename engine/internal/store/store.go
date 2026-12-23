@@ -117,6 +117,16 @@ CREATE TABLE IF NOT EXISTS app_settings (
     value_json TEXT NOT NULL,
     updated_at TEXT NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS pinned_items (
+    id TEXT PRIMARY KEY,
+    connection_id TEXT NOT NULL,
+    database_name TEXT NOT NULL DEFAULT '',
+    schema_name TEXT NOT NULL DEFAULT '',
+    object_name TEXT NOT NULL,
+    object_kind TEXT NOT NULL DEFAULT 'table',
+    pinned_at TEXT NOT NULL
+);
 `
 	if _, err := s.db.Exec(schema); err != nil {
 		return fmt.Errorf("migrate workspace schema: %w", err)
@@ -481,4 +491,64 @@ func (s *Store) LoadSetting(ctx context.Context, key string, dst any) (bool, err
 		return false, fmt.Errorf("unmarshal setting %q: %w", key, err)
 	}
 	return true, nil
+}
+
+// ListPinnedItems returns all sidebar pinned tables/objects ordered by most recently pinned.
+func (s *Store) ListPinnedItems(ctx context.Context) ([]types.PinnedItem, error) {
+	rows, err := s.db.QueryContext(ctx, `
+SELECT id, connection_id, database_name, schema_name, object_name, object_kind, pinned_at
+FROM pinned_items
+ORDER BY pinned_at DESC`)
+	if err != nil {
+		return nil, fmt.Errorf("list pinned items: %w", err)
+	}
+	defer rows.Close()
+
+	out := make([]types.PinnedItem, 0)
+	for rows.Next() {
+		var (
+			p  types.PinnedItem
+			ts string
+		)
+		if err := rows.Scan(&p.ID, &p.ConnectionID, &p.Database, &p.Schema, &p.Name, &p.Kind, &ts); err != nil {
+			return nil, fmt.Errorf("scan pinned item: %w", err)
+		}
+		p.PinnedAt, _ = time.Parse(time.RFC3339Nano, ts)
+		out = append(out, p)
+	}
+	return out, rows.Err()
+}
+
+// SavePinnedItem inserts or updates a pinned sidebar item.
+func (s *Store) SavePinnedItem(ctx context.Context, item types.PinnedItem) (types.PinnedItem, error) {
+	if item.ID == "" {
+		item.ID = fmt.Sprintf("%s|%s|%s|%s", item.ConnectionID, item.Database, item.Schema, item.Name)
+	}
+	if item.Kind == "" {
+		item.Kind = "table"
+	}
+	if item.PinnedAt.IsZero() {
+		item.PinnedAt = time.Now().UTC()
+	}
+	_, err := s.db.ExecContext(ctx, `
+INSERT INTO pinned_items (id, connection_id, database_name, schema_name, object_name, object_kind, pinned_at)
+VALUES (?, ?, ?, ?, ?, ?, ?)
+ON CONFLICT(id) DO UPDATE SET
+    object_kind = excluded.object_kind,
+    pinned_at = excluded.pinned_at`,
+		item.ID, item.ConnectionID, item.Database, item.Schema, item.Name, item.Kind, item.PinnedAt.Format(time.RFC3339Nano),
+	)
+	if err != nil {
+		return item, fmt.Errorf("save pinned item: %w", err)
+	}
+	return item, nil
+}
+
+// DeletePinnedItem removes a pinned sidebar item by id.
+func (s *Store) DeletePinnedItem(ctx context.Context, id string) error {
+	_, err := s.db.ExecContext(ctx, `DELETE FROM pinned_items WHERE id = ?`, id)
+	if err != nil {
+		return fmt.Errorf("delete pinned item: %w", err)
+	}
+	return nil
 }

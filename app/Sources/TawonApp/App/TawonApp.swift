@@ -19,6 +19,9 @@ public struct TawonDesktopApp: App {
                 .onReceive(NotificationCenter.default.publisher(for: NSApplication.willTerminateNotification)) { _ in
                     Task { await state.shutdown() }
                 }
+                .onOpenURL { url in
+                    Task { await state.handleDeepLink(url: url) }
+                }
         }
         .windowStyle(.hiddenTitleBar)
         .windowToolbarStyle(.unified(showsTitle: false))

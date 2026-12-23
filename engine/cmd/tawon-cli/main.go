@@ -415,6 +415,19 @@ func main() {
 		}
 		fmt.Println(formatted)
 
+	case "lineage":
+		if len(subArgs) < 1 {
+			fatalf("usage: tawon-cli lineage <sql|@file.sql>")
+		}
+		graph := svc.AnalyzeLineage(loadSQLArg(strings.Join(subArgs, " ")))
+		if *asJSON {
+			printJSON(graph)
+			return
+		}
+		for _, e := range graph.Edges {
+			fmt.Printf("%s.%s -> %s.%s [%s]\n", e.SourceNode, e.SourceColumn, e.TargetNode, e.TargetColumn, e.Transform)
+		}
+
 	case "benchmark":
 		fs := flag.NewFlagSet("benchmark", flag.ExitOnError)
 		compareSQL := fs.String("compare", "", "Optional second SQL query for A/B comparison")
@@ -517,6 +530,7 @@ Commands:
   docs [--format markdown|html] [--db DB] [--out FILE] <conn>
   lint <sql|@file>                              Run static SQL linter
   format <sql|@file>                            Format SQL using Tawon tokenizer
+  lineage <sql|@file>                           Analyze column-level SQL lineage
   benchmark [--compare SQL_B] [--iterations N] <conn> <sql|@file>`)
 }
 

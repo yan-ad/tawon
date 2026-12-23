@@ -394,6 +394,58 @@ func (s *session) DeleteDocument(ctx context.Context, database, collection, id s
 	return err
 }
 
+func (s *session) AggregateDocuments(ctx context.Context, database, collection, pipelineJSON string, limit int64) ([]types.MongoDocument, error) {
+	if database == "" {
+		database = s.defaultDB
+	}
+	trimmed := strings.TrimSpace(pipelineJSON)
+	if trimmed == "" {
+		trimmed = "[]"
+	}
+	var rawStages []json.RawMessage
+	if err := json.Unmarshal([]byte(trimmed), &rawStages); err != nil {
+		return nil, fmt.Errorf("aggregation pipeline must be a JSON array of stages: %w", err)
+	}
+	pipeline := make([]bson.D, 0, len(rawStages)+1)
+	for i, rawStage := range rawStages {
+		var stage bson.D
+		if err := bson.UnmarshalExtJSON(rawStage, false, &stage); err != nil {
+			return nil, fmt.Errorf("parse pipeline stage %d: %w", i+1, err)
+		}
+		pipeline = append(pipeline, stage)
+	}
+	if limit > 0 {
+		pipeline = append(pipeline, bson.D{{Key: "$limit", Value: limit}})
+	}
+
+	cur, err := s.client.Database(database).Collection(collection).Aggregate(ctx, pipeline)
+	if err != nil {
+		return nil, err
+	}
+	defer cur.Close(ctx)
+
+	out := make([]types.MongoDocument, 0)
+	for cur.Next(ctx) {
+		var doc bson.D
+		if err := cur.Decode(&doc); err != nil {
+			continue
+		}
+		extJSON, err := bson.MarshalExtJSONIndent(doc, false, false, "", "  ")
+		if err != nil {
+			continue
+		}
+		idVal := extractMongoID(doc)
+		if idVal == "" {
+			idVal = fmt.Sprintf("agg_%d", len(out)+1)
+		}
+		out = append(out, types.MongoDocument{
+			ID:   idVal,
+			JSON: string(extJSON),
+		})
+	}
+	return out, cur.Err()
+}
+
 func extractMongoID(doc bson.D) string {
 	for _, elem := range doc {
 		if elem.Key == "_id" {

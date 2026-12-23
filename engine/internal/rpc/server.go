@@ -1070,6 +1070,139 @@ func (s *Server) dispatch(ctx context.Context, req Request) Response {
 		}
 		return ok(map[string]bool{"renamed": true})
 
+	case "query.lineage":
+		var p struct {
+			SQL string `json:"sql"`
+		}
+		if err := json.Unmarshal(req.Params, &p); err != nil {
+			return fail(CodeInvalidParams, err)
+		}
+		return ok(s.svc.AnalyzeLineage(p.SQL))
+
+	case "pinned.list":
+		res, err := s.svc.ListPinnedItems(ctx)
+		if err != nil {
+			return mapErr(err)
+		}
+		return ok(res)
+
+	case "pinned.pin":
+		var item types.PinnedItem
+		if err := json.Unmarshal(req.Params, &item); err != nil {
+			return fail(CodeInvalidParams, err)
+		}
+		saved, err := s.svc.PinItem(ctx, item)
+		if err != nil {
+			return mapErr(err)
+		}
+		return ok(saved)
+
+	case "pinned.unpin":
+		var p struct {
+			ID string `json:"id"`
+		}
+		if err := json.Unmarshal(req.Params, &p); err != nil {
+			return fail(CodeInvalidParams, err)
+		}
+		if err := s.svc.UnpinItem(ctx, p.ID); err != nil {
+			return mapErr(err)
+		}
+		return ok(map[string]bool{"unpinned": true})
+
+	case "schema.namespaceDDL":
+		var nReq types.NamespaceDDLRequest
+		if err := json.Unmarshal(req.Params, &nReq); err != nil {
+			return fail(CodeInvalidParams, err)
+		}
+		ddl, err := s.svc.ExecuteNamespaceDDL(ctx, nReq)
+		if err != nil {
+			return mapErr(err)
+		}
+		return ok(map[string]string{"ddl": ddl})
+
+	case "ssh.listConfigHosts":
+		var p struct {
+			Path string `json:"path,omitempty"`
+		}
+		_ = json.Unmarshal(req.Params, &p)
+		hosts, err := s.svc.DiscoverSSHConfigHosts(p.Path)
+		if err != nil {
+			return mapErr(err)
+		}
+		return ok(hosts)
+
+	case "connection.importExternal":
+		var p struct {
+			Content string `json:"content"`
+			Format  string `json:"format,omitempty"`
+		}
+		if err := json.Unmarshal(req.Params, &p); err != nil {
+			return fail(CodeInvalidParams, err)
+		}
+		res, err := s.svc.ImportExternalProfiles(ctx, p.Content, p.Format)
+		if err != nil {
+			return mapErr(err)
+		}
+		return ok(res)
+
+	case "vault.export":
+		var p struct {
+			Passphrase string `json:"passphrase"`
+		}
+		if err := json.Unmarshal(req.Params, &p); err != nil {
+			return fail(CodeInvalidParams, err)
+		}
+		bundle, err := s.svc.ExportEncryptedVault(ctx, p.Passphrase)
+		if err != nil {
+			return mapErr(err)
+		}
+		return ok(map[string]string{"vault": bundle})
+
+	case "vault.import":
+		var p struct {
+			Vault      string `json:"vault"`
+			Passphrase string `json:"passphrase"`
+		}
+		if err := json.Unmarshal(req.Params, &p); err != nil {
+			return fail(CodeInvalidParams, err)
+		}
+		res, err := s.svc.ImportEncryptedVault(ctx, p.Vault, p.Passphrase)
+		if err != nil {
+			return mapErr(err)
+		}
+		return ok(res)
+
+	case "redis.command":
+		var p struct {
+			ConnectionID string `json:"connectionId"`
+			Command      string `json:"command"`
+		}
+		if err := json.Unmarshal(req.Params, &p); err != nil {
+			return fail(CodeInvalidParams, err)
+		}
+		res, err := s.svc.RedisRunCommand(ctx, p.ConnectionID, p.Command)
+		if err != nil {
+			return mapErr(err)
+		}
+		return ok(res)
+
+	case "mongo.aggregate":
+		var p struct {
+			ConnectionID string `json:"connectionId"`
+			Database     string `json:"database"`
+			Collection   string `json:"collection"`
+			PipelineJSON string `json:"pipelineJson"`
+			Limit        int64  `json:"limit"`
+		}
+		if err := json.Unmarshal(req.Params, &p); err != nil {
+			return fail(CodeInvalidParams, err)
+		}
+		res, err := s.svc.MongoAggregate(ctx, p.ConnectionID, p.Database, p.Collection, p.PipelineJSON, p.Limit)
+		if err != nil {
+			return mapErr(err)
+		}
+		return ok(res)
+
 	default:
 		return fail(CodeMethodNotFound, fmt.Errorf("method %q not found", req.Method))
 	}

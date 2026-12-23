@@ -163,6 +163,22 @@ public struct ConnectionEditorSheet: View {
                         }
                         Toggle("Connect via SSH Tunnel", isOn: $sshEnabled)
                         if sshEnabled {
+                            if !state.sshConfigHosts.isEmpty {
+                                Menu {
+                                    ForEach(state.sshConfigHosts) { h in
+                                        Button("\(h.alias) (\(h.hostName):\(h.port))") {
+                                            sshHost = h.hostName
+                                            sshPort = "\(h.port)"
+                                            if let u = h.user, !u.isEmpty { sshUser = u }
+                                            if let idf = h.identityFile, !idf.isEmpty { sshKeyPath = idf }
+                                            if let pj = h.proxyJump, !pj.isEmpty { sshJumpHost = pj }
+                                        }
+                                    }
+                                } label: {
+                                    Label("Fill from ~/.ssh/config (\(state.sshConfigHosts.count) hosts)", systemImage: "terminal")
+                                        .font(.caption)
+                                }
+                            }
                             HStack {
                                 TextField("SSH Host", text: $sshHost)
                                 TextField("Port", text: $sshPort).frame(width: 80)
@@ -236,6 +252,9 @@ public struct ConnectionEditorSheet: View {
             .padding(14)
         }
         .frame(width: 540)
+        .task {
+            await state.loadSSHConfigHosts()
+        }
     }
 
     private func labelFor(_ kind: EngineKind) -> String {

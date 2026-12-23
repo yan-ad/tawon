@@ -142,9 +142,16 @@ public final class AppState {
     public var showBenchmarkSheet: Bool = false
     public var showSchemaDocsSheet: Bool = false
     public var showSettingsSheet: Bool = false
+    public var showLineageSheet: Bool = false
+    public var showVaultImportSheet: Bool = false
+    public var vaultSheetInitialVaultTab: Bool = false
+    public var lineageSQL: String = ""
     public var workspaceSettings: WorkspaceSettings = .default
+    public var pinnedItems: [PinnedItem] = []
+    public var sshConfigHosts: [SSHConfigHost] = []
     public var createTableTarget: (connectionId: String, database: String, schema: String)?
     public var pendingTableClone: (action: String, connectionId: String, database: String, schema: String, table: String)?
+    public var pendingNamespaceDDL: (action: String, connectionId: String, database: String, schema: String)?
     public var auditEntries: [AuditEntry] = []
     public var sidebarVisible: Bool = true
     public var sidebarWidth: CGFloat = 256
@@ -179,6 +186,7 @@ public final class AppState {
             if let loadedSettings: WorkspaceSettings = try? await client.callVoidParams(method: "settings.get") {
                 self.workspaceSettings = loadedSettings
             }
+            self.pinnedItems = (try? await client.callVoidParams(method: "pinned.list")) ?? []
             self.engineReady = true
             self.engineError = nil
             self.statusMessage = "Engine ready • \(engines.count) native drivers loaded"
@@ -1576,6 +1584,133 @@ public final class AppState {
         await loadTables(connectionId: req.connectionId, database: req.database ?? "", schema: req.schema ?? "")
         statusMessage = "Renamed table \(req.oldName) → \(req.newName)"
     }
+
+    // MARK: - Column Lineage, Pinned Objects & Namespace DDL (Phase 10)
+
+    public func analyzeLineage(sql: String) async throws -> LineageGraph {
+        guard let rpc else { throw NSError(domain: "Tawon", code: 1, userInfo: [NSLocalizedDescriptionKey: "Engine not running"]) }
+        return try await rpc.call(method: "query.lineage", params: SQLTextParam(sql: sql))
+    }
+
+    public func openLineageAnalyzer(sql: String) {
+        self.lineageSQL = sql
+        self.showLineageSheet = true
+    }
+
+    public func pinnedItemID(connectionId: String, database: String, schema: String, name: String) -> String {
+        "\(connectionId)|\(database)|\(schema)|\(name)"
+    }
+
+    public func isPinned(connectionId: String, database: String, schema: String, name: String) -> Bool {
+        let id = pinnedItemID(connectionId: connectionId, database: database, schema: schema, name: name)
+        return pinnedItems.contains(where: { $0.id == id })
+    }
+
+    public func togglePin(connectionId: String, database: String, schema: String, name: String, kind: String = "table") async {
+        guard let rpc else { return }
+        let id = pinnedItemID(connectionId: connectionId, database: database, schema: schema, name: name)
+        if pinnedItems.contains(where: { $0.id == id }) {
+            let _: UnpinnedResponse? = try? await rpc.call(method: "pinned.unpin", params: IDParam(id: id))
+            pinnedItems.removeAll { $0.id == id }
+            statusMessage = "Unpinned \(name)"
+        } else {
+            let req = PinnedItem(
+                id: id,
+                connectionId: connectionId,
+                database: database.isEmpty ? nil : database,
+                schema: schema.isEmpty ? nil : schema,
+                name: name,
+                kind: kind,
+                pinnedAt: nil
+            )
+            if let saved: PinnedItem = try? await rpc.call(method: "pinned.pin", params: req) {
+                pinnedItems.insert(saved, at: 0)
+                statusMessage = "Pinned \(name)"
+            }
+        }
+    }
+
+    public func executeNamespaceDDL(_ req: NamespaceDDLRequest) async throws {
+        guard let rpc else { throw NSError(domain: "Tawon", code: 1, userInfo: [NSLocalizedDescriptionKey: "Engine not running"]) }
+        let res: DDLResponse = try await rpc.call(method: "schema.namespaceDDL", params: req)
+        if let conn = connection(for: req.connectionId) {
+            await loadDatabases(for: conn)
+            if let db = req.database, !db.isEmpty {
+                await loadSchemas(connectionId: req.connectionId, database: db)
+            }
+        }
+        statusMessage = "Executed: \(res.ddl)"
+    }
+
+    // MARK: - SSH Discovery, DBeaver/Navicat Importer, Encrypted Vault & NoSQL Consoles (Phase 11)
+
+    public func loadSSHConfigHosts() async {
+        guard let rpc else { return }
+        if let hosts: [SSHConfigHost] = try? await rpc.call(method: "ssh.listConfigHosts", params: EmptySSHParams()) {
+            self.sshConfigHosts = hosts
+        }
+    }
+
+    public func importExternalProfiles(content: String, format: String = "auto") async throws -> ExternalImportResult {
+        guard let rpc else { throw NSError(domain: "Tawon", code: 1, userInfo: [NSLocalizedDescriptionKey: "Engine not running"]) }
+        let res: ExternalImportResult = try await rpc.call(
+            method: "connection.importExternal",
+            params: ExternalImportParams(content: content, format: format)
+        )
+        self.connections = try await rpc.callVoidParams(method: "connection.list")
+        statusMessage = "Imported \(res.imported) connection(s) from \(res.format.uppercased())"
+        return res
+    }
+
+    public func exportEncryptedVault(passphrase: String) async throws -> String {
+        guard let rpc else { throw NSError(domain: "Tawon", code: 1, userInfo: [NSLocalizedDescriptionKey: "Engine not running"]) }
+        let res: VaultExportResponse = try await rpc.call(method: "vault.export", params: VaultPassphraseParams(passphrase: passphrase))
+        return res.vault
+    }
+
+    public func importEncryptedVault(vaultJSON: String, passphrase: String) async throws -> VaultImportResult {
+        guard let rpc else { throw NSError(domain: "Tawon", code: 1, userInfo: [NSLocalizedDescriptionKey: "Engine not running"]) }
+        let res: VaultImportResult = try await rpc.call(
+            method: "vault.import",
+            params: VaultImportParams(vault: vaultJSON, passphrase: passphrase)
+        )
+        self.connections = try await rpc.callVoidParams(method: "connection.list")
+        self.savedQueries = (try? await rpc.callVoidParams(method: "savedQuery.list")) ?? []
+        if let loaded: WorkspaceSettings = try? await rpc.callVoidParams(method: "settings.get") {
+            self.workspaceSettings = loaded
+        }
+        statusMessage = "Restored \(res.connectionsImported) connection(s) from encrypted vault"
+        return res
+    }
+
+    public func redisRunCommand(connectionId: String, command: String) async throws -> RedisCommandResult {
+        guard let rpc else { throw NSError(domain: "Tawon", code: 1, userInfo: [NSLocalizedDescriptionKey: "Engine not running"]) }
+        return try await rpc.call(method: "redis.command", params: RedisCommandParams(connectionId: connectionId, command: command))
+    }
+
+    public func mongoAggregate(connectionId: String, database: String, collection: String, pipelineJson: String, limit: Int64 = 100) async throws -> [MongoDocument] {
+        guard let rpc else { throw NSError(domain: "Tawon", code: 1, userInfo: [NSLocalizedDescriptionKey: "Engine not running"]) }
+        return try await rpc.call(
+            method: "mongo.aggregate",
+            params: MongoAggregateParams(connectionId: connectionId, database: database, collection: collection, pipelineJson: pipelineJson, limit: limit)
+        )
+    }
+
+    public func handleDeepLink(url: URL) async {
+        if url.isFileURL {
+            await handleDroppedFile(url: url)
+            return
+        }
+        guard url.scheme?.lowercased() == "tawon" else { return }
+        do {
+            let parsed = try await parseConnectionURI(url.absoluteString)
+            editingConnection = parsed
+            showConnectionSheet = true
+            statusMessage = "Loaded connection from tawon:// deep link"
+        } catch {
+            statusMessage = "Invalid tawon:// link: \(error.localizedDescription)"
+        }
+    }
 }
 
 // MARK: - Internal RPC Param/Response Helpers
@@ -1657,3 +1792,18 @@ private struct FormatSQLResponse: Decodable, Sendable { let sql: String }
 private struct TruncateResponse: Decodable, Sendable { let truncated: Bool }
 private struct DropResponse: Decodable, Sendable { let dropped: Bool }
 private struct RenamedResponse: Decodable, Sendable { let renamed: Bool }
+private struct UnpinnedResponse: Decodable, Sendable { let unpinned: Bool }
+private struct DDLResponse: Decodable, Sendable { let ddl: String }
+private struct EmptySSHParams: Encodable, Sendable {}
+private struct ExternalImportParams: Encodable, Sendable { let content: String; let format: String }
+private struct VaultPassphraseParams: Encodable, Sendable { let passphrase: String }
+private struct VaultExportResponse: Decodable, Sendable { let vault: String }
+private struct VaultImportParams: Encodable, Sendable { let vault: String; let passphrase: String }
+private struct RedisCommandParams: Encodable, Sendable { let connectionId: String; let command: String }
+private struct MongoAggregateParams: Encodable, Sendable {
+    let connectionId: String
+    let database: String
+    let collection: String
+    let pipelineJson: String
+    let limit: Int64
+}

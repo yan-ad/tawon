@@ -173,8 +173,16 @@ public struct WorkspaceView: View {
                     Button("Import Connections (JSON)…") {
                         importConnectionsFromFile()
                     }
+                    Button("Import from DBeaver / Navicat…") {
+                        state.vaultSheetInitialVaultTab = false
+                        state.showVaultImportSheet = true
+                    }
                     Button("Export Connections (JSON)…") {
                         Task { await exportConnectionsToFile() }
+                    }
+                    Button("Encrypted Vault Backup / Restore…") {
+                        state.vaultSheetInitialVaultTab = true
+                        state.showVaultImportSheet = true
                     }
                     Divider()
                     Button("Open Local CSV / Excel / Parquet / JSON / SQLite File…") {
@@ -266,6 +274,9 @@ public struct WorkspaceView: View {
                     Button("Schema Documentation (Markdown / HTML)…") {
                         state.showSchemaDocsSheet = true
                     }
+                    Button("Column & Field Lineage Analyzer…") {
+                        state.openLineageAnalyzer(sql: state.activeTab?.sqlText ?? "")
+                    }
                     Button("Database Audit Trail…") {
                         state.showAuditLogSheet = true
                     }
@@ -274,6 +285,10 @@ public struct WorkspaceView: View {
                     }
                     Button("Workspace Preferences (⌘,)…") {
                         state.showSettingsSheet = true
+                    }
+                    Button("Encrypted Vault & Profile Importer…") {
+                        state.vaultSheetInitialVaultTab = true
+                        state.showVaultImportSheet = true
                     }
                     Button("Command Palette (⌘K)") {
                         state.showCommandPalette = true
@@ -388,6 +403,27 @@ public struct WorkspaceView: View {
         }
         .sheet(isPresented: $state.showSettingsSheet) {
             WorkspaceSettingsSheet(state: state)
+        }
+        .sheet(isPresented: $state.showLineageSheet) {
+            FieldLineageSheet(state: state, initialSQL: state.lineageSQL)
+        }
+        .sheet(isPresented: $state.showVaultImportSheet) {
+            VaultAndImportSheet(state: state, initialVaultTab: state.vaultSheetInitialVaultTab)
+        }
+        .sheet(isPresented: Binding(
+            get: { state.pendingNamespaceDDL != nil },
+            set: { if !$0 { state.pendingNamespaceDDL = nil } }
+        )) {
+            if let ns = state.pendingNamespaceDDL {
+                NamespaceDDLSheet(
+                    state: state,
+                    action: ns.action,
+                    connectionId: ns.connectionId,
+                    database: ns.database,
+                    schema: ns.schema,
+                    onDone: { state.pendingNamespaceDDL = nil }
+                )
+            }
         }
         .sheet(isPresented: Binding(
             get: { state.pendingTableClone != nil },
@@ -757,6 +793,9 @@ private struct QueryConsolePane: View {
                                 }
                                 GlassQueryIcon(icon: "point.3.connected.trianglepath.dotted", tint: TawonTheme.explainCyan, help: "Explain Query Plan") {
                                     Task { await state.explainActiveStatement(in: tab) }
+                                }
+                                GlassQueryIcon(icon: "arrow.triangle.branch", tint: TawonTheme.accentBlue, help: "Analyze Column & Field Lineage") {
+                                    state.openLineageAnalyzer(sql: tab.sqlText)
                                 }
                             }
                             .padding(.horizontal, 3)
@@ -1179,6 +1218,9 @@ private struct ResultAreaView: View {
     @LocalState private var showAddRowSheet: Bool = false
     @LocalState private var showChartMode: Bool = false
     @LocalState private var showResultDiffSheet: Bool = false
+    @LocalState private var hiddenColumns: Set<String> = []
+    @LocalState private var showColumnPicker: Bool = false
+    @LocalState private var columnSearchText: String = ""
 
     var body: some View {
         VStack(spacing: 0) {
@@ -1319,6 +1361,8 @@ private struct ResultAreaView: View {
                                     stagedEdits: tab.stagedEdits,
                                     stagedDeletes: tab.stagedDeletes,
                                     relations: tab.tableRelations,
+                                    hiddenColumns: hiddenColumns,
+                                    nullDisplayLabel: state.workspaceSettings.nullDisplayLabel,
                                     onSelectCell: { r, c in tab.selectedCell = (r, c) },
                                     onEditCell: { r, c, colName, newVal in
                                         tab.stageEdit(row: r, col: c, columnName: colName, newValue: newVal)
@@ -1368,6 +1412,62 @@ private struct ResultAreaView: View {
                                     }
                                     .buttonStyle(.glass)
                                     .controlSize(.mini)
+                                }
+                                if !showChartMode {
+                                    let visibleCount = max(0, res.columns.count - hiddenColumns.intersection(Set(res.columns.map(\.name))).count)
+                                    Button {
+                                        showColumnPicker.toggle()
+                                    } label: {
+                                        Label(
+                                            visibleCount < res.columns.count ? "Cols \(visibleCount)/\(res.columns.count)" : "Columns",
+                                            systemImage: "line.3.horizontal.decrease.circle"
+                                        )
+                                        .font(.system(size: 11, weight: .medium))
+                                    }
+                                    .buttonStyle(.glass)
+                                    .controlSize(.mini)
+                                    .popover(isPresented: $showColumnPicker, arrowEdge: .top) {
+                                        VStack(alignment: .leading, spacing: 8) {
+                                            HStack {
+                                                Text("Visible Columns (\(visibleCount)/\(res.columns.count))")
+                                                    .font(.caption.bold())
+                                                Spacer()
+                                                Button("Show All") { hiddenColumns.removeAll() }
+                                                    .buttonStyle(.plain)
+                                                    .font(.caption)
+                                                    .foregroundStyle(TawonTheme.accentBlue)
+                                            }
+                                            TextField("Filter columns…", text: $columnSearchText)
+                                                .textFieldStyle(.roundedBorder)
+                                                .controlSize(.small)
+                                            ScrollView {
+                                                VStack(alignment: .leading, spacing: 4) {
+                                                    let needle = columnSearchText.trimmingCharacters(in: .whitespaces).lowercased()
+                                                    ForEach(res.columns.filter { needle.isEmpty || $0.name.lowercased().contains(needle) }, id: \.name) { col in
+                                                        Toggle(isOn: Binding(
+                                                            get: { !hiddenColumns.contains(col.name) },
+                                                            set: { visible in
+                                                                if visible { hiddenColumns.remove(col.name) } else { hiddenColumns.insert(col.name) }
+                                                            }
+                                                        )) {
+                                                            HStack {
+                                                                Text(col.name)
+                                                                    .font(.system(size: 11.5, design: .monospaced))
+                                                                Spacer()
+                                                                Text(col.dataType)
+                                                                    .font(.system(size: 9.5, design: .monospaced))
+                                                                    .foregroundStyle(.tertiary)
+                                                            }
+                                                        }
+                                                        .toggleStyle(.checkbox)
+                                                    }
+                                                }
+                                            }
+                                            .frame(maxHeight: 220)
+                                        }
+                                        .padding(10)
+                                        .frame(width: 260)
+                                    }
                                 }
                                 Button {
                                     tab.pinnedBaselineResult = res

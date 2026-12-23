@@ -74,6 +74,10 @@ public struct ConnectionSidebarView: View {
             // Connection & Schema Tree
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 2) {
+                    if !state.pinnedItems.isEmpty {
+                        PinnedSidebarSection(state: state)
+                            .padding(.bottom, 6)
+                    }
                     if state.connections.isEmpty {
                         VStack(alignment: .leading, spacing: 10) {
                             Text("No Connections")
@@ -381,6 +385,11 @@ private struct GlassConnectionRow: View {
                         Task { await state.connect(conn) }
                     }
                 }
+                if conn.readOnly != true && conn.engine != .sqlite {
+                    Button("Create Database…") {
+                        state.pendingNamespaceDDL = ("create_database", conn.id, "", "")
+                    }
+                }
                 Divider()
                 Button("Edit Connection…") {
                     state.editingConnection = conn
@@ -482,6 +491,11 @@ private struct GlassDatabaseRow: View {
                 if conn.readOnly != true {
                     Button("Create New Table…") {
                         state.createTableTarget = (conn.id, db.name, "")
+                    }
+                    if supportsSchemas {
+                        Button("Create Schema…") {
+                            state.pendingNamespaceDDL = ("create_schema", conn.id, db.name, "")
+                        }
                     }
                     Button("Restore .sql / .sql.gz Backup…") {
                         let panel = NSOpenPanel()
@@ -698,6 +712,18 @@ private struct GlassTableRow: View {
                 let qualified = schemaName.isEmpty ? table.name : "\(schemaName).\(table.name)"
                 tab.sqlText = "SELECT *\nFROM \(qualified)\nLIMIT 100;\n"
             }
+            let pinned = state.isPinned(connectionId: conn.id, database: dbName, schema: schemaName, name: table.name)
+            Button(pinned ? "Unpin from Sidebar" : "Pin to Top of Sidebar") {
+                Task {
+                    await state.togglePin(
+                        connectionId: conn.id,
+                        database: dbName,
+                        schema: schemaName,
+                        name: table.name,
+                        kind: table.tableType.lowercased()
+                    )
+                }
+            }
             Divider()
             Button("Copy Qualified Name") {
                 let qualified = schemaName.isEmpty ? table.name : "\(schemaName).\(table.name)"
@@ -764,6 +790,12 @@ private struct GlassObjectsGroupRow: View {
     let objects: [DatabaseObject]
     let indent: CGFloat
     @LocalState private var isExpanded: Bool = false
+    @LocalState private var expandedGroups: Set<String> = ["VIEW", "TRIGGER", "FUNCTION", "PROCEDURE"]
+
+    private var groupedObjects: [(type: String, items: [DatabaseObject])] {
+        let grouped = Dictionary(grouping: objects) { $0.objectType.uppercased() }
+        return grouped.keys.sorted().map { ($0, grouped[$0] ?? []) }
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 1) {
@@ -786,39 +818,169 @@ private struct GlassObjectsGroupRow: View {
             .onTapGesture { isExpanded.toggle() }
 
             if isExpanded {
-                ForEach(objects) { obj in
+                ForEach(groupedObjects, id: \.type) { group in
+                    let open = expandedGroups.contains(group.type)
                     HStack(spacing: 5) {
-                        Image(systemName: objectIcon(obj.objectType))
-                            .font(.system(size: 10))
-                            .foregroundStyle(.secondary)
-                        Text(obj.name)
-                            .font(.system(size: 11))
-                            .lineLimit(1)
-                        Spacer()
-                        Text(obj.objectType)
-                            .font(.system(size: 9, design: .monospaced))
+                        Image(systemName: open ? "chevron.down" : "chevron.right")
+                            .font(.system(size: 8, weight: .semibold))
                             .foregroundStyle(.tertiary)
+                            .frame(width: 9)
+                        Image(systemName: objectIcon(group.type))
+                            .font(.system(size: 10))
+                            .foregroundStyle(TawonTheme.accentBlue.opacity(0.85))
+                        Text("\(group.type.capitalized)s (\(group.items.count))")
+                            .font(.system(size: 10.5, weight: .medium))
+                            .foregroundStyle(.secondary)
+                        Spacer()
                     }
-                    .padding(.leading, indent + 14)
-                    .padding(.trailing, 10)
-                    .frame(height: 21)
+                    .padding(.leading, indent + 12)
+                    .frame(height: 20)
                     .contentShape(Rectangle())
-                    .onTapGesture(count: 2) {
-                        let tab = state.openNewQueryTab(connection: conn, database: dbName)
-                        tab.title = "\(obj.name) (\(obj.objectType))"
-                        tab.sqlText = (obj.definition?.isEmpty == false ? obj.definition! : "-- No definition returned for \(obj.name)") + "\n"
+                    .onTapGesture {
+                        if open { expandedGroups.remove(group.type) } else { expandedGroups.insert(group.type) }
+                    }
+
+                    if open {
+                        ForEach(group.items) { obj in
+                            HStack(spacing: 5) {
+                                Image(systemName: objectIcon(obj.objectType))
+                                    .font(.system(size: 10))
+                                    .foregroundStyle(.secondary)
+                                Text(obj.name)
+                                    .font(.system(size: 11))
+                                    .lineLimit(1)
+                                Spacer()
+                            }
+                            .padding(.leading, indent + 26)
+                            .padding(.trailing, 10)
+                            .frame(height: 21)
+                            .contentShape(Rectangle())
+                            .onTapGesture(count: 2) {
+                                openObjectSource(obj)
+                            }
+                            .contextMenu {
+                                Button("Open Source / DDL Editor") {
+                                    openObjectSource(obj)
+                                }
+                                if let def = obj.definition, !def.isEmpty {
+                                    Button("Copy DDL") {
+                                        NSPasteboard.general.clearContents()
+                                        NSPasteboard.general.setString(def, forType: .string)
+                                        state.statusMessage = "Copied \(obj.name) DDL"
+                                    }
+                                    if obj.objectType.uppercased() == "VIEW" {
+                                        Button("Analyze Column Lineage…") {
+                                            state.openLineageAnalyzer(sql: def)
+                                        }
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
             }
         }
     }
 
+    private func openObjectSource(_ obj: DatabaseObject) {
+        let tab = state.openNewQueryTab(connection: conn, database: dbName)
+        tab.title = "\(obj.name) (\(obj.objectType))"
+        tab.sqlText = (obj.definition?.isEmpty == false ? obj.definition! : "-- No definition returned for \(obj.name)") + "\n"
+    }
+
     private func objectIcon(_ type: String) -> String {
         switch type.uppercased() {
-        case "VIEW": return "eye"
+        case "VIEW", "MATERIALIZED VIEW": return "eye"
         case "TRIGGER": return "bolt"
         case "FUNCTION", "PROCEDURE": return "function"
         default: return "key.horizontal"
+        }
+    }
+}
+
+private struct PinnedSidebarSection: View {
+    @Bindable var state: AppState
+    @LocalState private var isExpanded: Bool = true
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            HStack(spacing: 5) {
+                Image(systemName: isExpanded ? "chevron.down" : "chevron.right")
+                    .font(.system(size: 8.5, weight: .semibold))
+                    .foregroundStyle(.tertiary)
+                Image(systemName: "pin.fill")
+                    .font(.system(size: 9.5))
+                    .foregroundStyle(TawonTheme.warningAmber)
+                Text("PINNED")
+                    .font(.system(size: 10, weight: .bold))
+                    .foregroundStyle(.secondary)
+                Spacer()
+                Text("\(state.pinnedItems.count)")
+                    .font(.system(size: 10, design: .monospaced))
+                    .foregroundStyle(.tertiary)
+            }
+            .padding(.horizontal, 8)
+            .padding(.vertical, 3)
+            .contentShape(Rectangle())
+            .onTapGesture { isExpanded.toggle() }
+
+            if isExpanded {
+                ForEach(state.pinnedItems) { item in
+                    let connName = state.connection(for: item.connectionId)?.name ?? "Connection"
+                    HStack(spacing: 6) {
+                        Image(systemName: item.kind.lowercased().contains("view") ? "eye" : "tablecells")
+                            .font(.system(size: 10.5))
+                            .foregroundStyle(TawonTheme.warningAmber)
+                        Text(item.name)
+                            .font(.system(size: 11.5, weight: .medium))
+                            .lineLimit(1)
+                        Spacer()
+                        Text(connName)
+                            .font(.system(size: 9.5))
+                            .foregroundStyle(.tertiary)
+                            .lineLimit(1)
+                    }
+                    .padding(.horizontal, 12)
+                    .frame(height: 23)
+                    .background(Color.primary.opacity(0.03), in: RoundedRectangle(cornerRadius: 6))
+                    .contentShape(Rectangle())
+                    .onTapGesture(count: 2) {
+                        Task {
+                            await state.openTableDataTab(
+                                connectionId: item.connectionId,
+                                database: item.database ?? "",
+                                schema: item.schema ?? "",
+                                table: item.name
+                            )
+                        }
+                    }
+                    .contextMenu {
+                        Button("Open Table Data") {
+                            Task {
+                                await state.openTableDataTab(
+                                    connectionId: item.connectionId,
+                                    database: item.database ?? "",
+                                    schema: item.schema ?? "",
+                                    table: item.name
+                                )
+                            }
+                        }
+                        Button("Unpin", role: .destructive) {
+                            Task {
+                                await state.togglePin(
+                                    connectionId: item.connectionId,
+                                    database: item.database ?? "",
+                                    schema: item.schema ?? "",
+                                    name: item.name,
+                                    kind: item.kind
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+            Divider()
+                .padding(.top, 4)
         }
     }
 }

@@ -78,25 +78,28 @@ Tawon is a pure-native macOS database IDE (macOS 26+, SwiftUI + AppKit/TextKit 2
 - [x] **Table Duplicate & Rename Actions**: Clone tables (schema only or schema + rows) and rename tables in place with dialect-accurate DDL (`ALTER TABLE`, `RENAME TABLE`, `sp_rename`), read-only protection, and audit logging
 - [x] **Expanded `tawon-cli` Automation Toolkit**: Terminal & CI subcommands (`engines`, `connections`, `tables`, `query`, `export`, `dump`, `restore`, `diff`, `data-compare`, `docs`, `lint`, `format`, `benchmark`) with `--json` output and `--read-only` enforcement
 
+### Phase 10 — Deep Schema, Object Management & Data Grid Pro
+- [x] **Database Object Browser & Source Editor**: Grouped sidebar nodes by type (Views, Triggers, Functions/Procedures, Indexes) with DDL source editor, Copy DDL, and direct Column Lineage analysis on views
+- [x] **Schema & Database Lifecycle Actions**: Create/Drop Database and Create/Drop Schema (`schema.namespaceDDL`) with dialect-aware DDL, read-only guard, and audit logging
+- [x] **Column & Field Lineage Analyzer**: Go SQL parser (`dialect.AnalyzeLineage` + `query.lineage` + `tawon-cli lineage`) tracing `SELECT`, `WITH` CTEs, `JOIN`s, `INSERT … SELECT`, and `CREATE VIEW … AS` into an interactive native SwiftUI Field Lineage sheet
+- [x] **Pinned Sidebar Objects**: Persistent pinned tables/views stored in `workspace.sqlite` (`pinned_items`) displayed in a collapsible **Pinned** section at the top of the sidebar
+- [x] **Data Grid Pro Controls**: Live column visibility picker & column search popover, `NOT LIKE` / `IS NULL` / `IS NOT NULL` right-click cell context filters, Auto-Fit All Columns, custom NULL display placeholder, and multi-statement tabbed result grids
+
+### Phase 11 — Connectivity, Migration, Vault Backups & NoSQL Power Consoles
+- [x] **Connection Profile Importers**: Auto-detecting DBeaver (`data-sources.json`) and Navicat (`.ncx` XML) profile importer (`connection.importExternal`)
+- [x] **SSH Config Discovery**: Parse `~/.ssh/config` hosts (`ssh.listConfigHosts`) with one-click auto-fill (Host, Port, User, IdentityFile, ProxyJump) inside the Connection Editor
+- [x] **Encrypted Workspace Vault (`.tawonvault`)**: Password-protected AES-256-GCM + `scrypt` backup & restore (`vault.export` / `vault.import`) for connections, saved SQL snippets, and workspace preferences
+- [x] **Deep-Link URI & Local File Handler**: `tawon://connect?...` deep-link parser and native macOS `.onOpenURL` handler for links and local `.csv`/`.xlsx`/`.parquet`/`.sqlite` files
+- [x] **Redis & MongoDB Power Upgrades**: Interactive Redis Command Console (`redis.command` with read-only guard and quick-command chips) and MongoDB Aggregation Pipeline runner (`mongo.aggregate` with `$out`/`$merge` read-only guard)
+
 ---
 
 ## Upcoming Milestones (Database Management & Tooling)
 
-### Phase 10 — Deep Schema, Object Management & Data Grid Pro
-- [ ] **Database Object Browser & Source Editor**: Grouped sidebar nodes for Views, Materialized Views, Stored Procedures, Functions, Triggers, Sequences, and Events with DDL/source editor and deploy preview
-- [ ] **Schema & Database Lifecycle Actions**: Create/drop database or schema, view & edit table comments/constraints, and compare table data with custom non-PK match keys
-- [ ] **Column & Field Lineage Analyzer**: Go SQL parser for `SELECT`, CTEs, `JOIN`s, `INSERT ... SELECT`, and views producing column-level dependency graphs with interactive native canvas
-- [ ] **Pinned Sidebar Objects & Persistent Schema Cache**: Pin frequently used tables, views, and saved queries; cached schema trees with incremental background refresh
-- [ ] **Data Grid Pro Controls**: Column visibility picker & column search, drag-to-reorder columns, column value formatters (timestamps, pretty JSON, byte sizes), inline JSON & Date/Time editors, `LIKE` / `NOT LIKE` cell context filters, saved filter presets, and grid snapshot export (PNG/SVG)
-- [ ] **Split SQL Editor & Multi-Result Tabs**: Side-by-side query tabs, multi-statement tabbed result grids, and streaming query messages/notices panel
-
-### Phase 11 — Connectivity, Migration, Backups & NoSQL Consoles
-- [ ] **Connection Profile Importers**: Import saved connections from DBeaver (`data-sources.json`) and Navicat (`.ncx`)
-- [ ] **SSH Config Discovery & Reusable Tunnel Profiles**: Parse `~/.ssh/config` hosts, manage named SSH tunnel profiles, and interactive passphrase/2FA prompts
-- [ ] **Encrypted Workspace Vault Export/Import**: Password-protected AES-256-GCM bundle for portable connection & snippet backups
+### Phase 11b — Scheduled Backups & Background Task Queue
 - [ ] **Scheduled Background Backups & Task History**: Local scheduled dumps with retention policies, SQLite online backup API, MongoDB BSON/JSON dump & restore, and persistent Task History drawer with live progress & cancellation
-- [ ] **External `.sql` File Workflow & Deep Links**: Open `.sql` files from Finder or local project folders, execute multi-file `.sql` scripts with streaming progress, and `tawon://` connection deep links
-- [ ] **Redis & MongoDB Power Upgrades**: Redis Pub/Sub live subscriber/publisher and command console with completion; MongoDB Aggregation Pipeline builder and interactive shell runner
+- [ ] **External `.sql` Project Folder Browser**: Open local directories of `.sql` scripts and run multi-file batches with streaming progress
+- [ ] **Redis Pub/Sub Monitor**: Live Pub/Sub channel subscriber and message publisher inside the Redis Browser
 
 ### Phase 12 — Extended Database Engines (Native Go + Agent Drivers)
 - [ ] **Analytics & Distributed SQL**: DuckDB, CockroachDB, TiDB, StarRocks, Apache Doris, OceanBase, Trino / Presto, Snowflake, BigQuery, Databricks, Amazon Redshift

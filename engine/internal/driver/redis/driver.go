@@ -385,6 +385,55 @@ func (s *session) DeleteKey(ctx context.Context, key string) error {
 	return s.client.Del(ctx, key).Err()
 }
 
+func (s *session) RunCommand(ctx context.Context, commandLine string) (*types.RedisCommandResult, error) {
+	args := splitCommandArgs(commandLine)
+	if len(args) == 0 {
+		return nil, fmt.Errorf("redis command is empty")
+	}
+	rawArgs := make([]any, len(args))
+	for i, a := range args {
+		rawArgs[i] = a
+	}
+	start := time.Now()
+	res, err := s.client.Do(ctx, rawArgs...).Result()
+	if err != nil {
+		return nil, err
+	}
+	return &types.RedisCommandResult{
+		Command:    strings.TrimSpace(commandLine),
+		Output:     formatRedisConsoleValue(res),
+		DurationMs: time.Since(start).Milliseconds(),
+	}, nil
+}
+
+func formatRedisConsoleValue(v any) string {
+	switch val := v.(type) {
+	case nil:
+		return "(nil)"
+	case string:
+		return val
+	case []byte:
+		return string(val)
+	case []any:
+		if len(val) == 0 {
+			return "(empty array)"
+		}
+		var sb strings.Builder
+		for i, item := range val {
+			fmt.Fprintf(&sb, "%d) %s\n", i+1, formatRedisConsoleValue(item))
+		}
+		return strings.TrimRight(sb.String(), "\n")
+	case map[any]any:
+		b, err := json.MarshalIndent(val, "", "  ")
+		if err == nil {
+			return string(b)
+		}
+		return fmt.Sprintf("%v", val)
+	default:
+		return fmt.Sprintf("%v", val)
+	}
+}
+
 func (s *session) GetMonitorSnapshot(ctx context.Context) (*types.ServerMonitorSnapshot, error) {
 	ver, _ := s.Ping(ctx)
 	metrics := make(map[string]string)

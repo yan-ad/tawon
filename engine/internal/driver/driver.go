@@ -48,6 +48,7 @@ type RedisSession interface {
 	SetStringKey(ctx context.Context, key, value string, ttlSeconds int64) error
 	SetKeyTTL(ctx context.Context, key string, ttlSeconds int64) error
 	DeleteKey(ctx context.Context, key string) error
+	RunCommand(ctx context.Context, commandLine string) (*types.RedisCommandResult, error)
 }
 
 // MonitorSession is an optional interface for live server metrics and active process inspection/kill.
@@ -62,6 +63,7 @@ type MongoSession interface {
 	InsertDocument(ctx context.Context, database, collection, docJSON string) (string, error)
 	UpdateDocument(ctx context.Context, database, collection, id, docJSON string) error
 	DeleteDocument(ctx context.Context, database, collection, id string) error
+	AggregateDocuments(ctx context.Context, database, collection, pipelineJSON string, limit int64) ([]types.MongoDocument, error)
 }
 
 // Driver opens Sessions for a specific EngineKind.

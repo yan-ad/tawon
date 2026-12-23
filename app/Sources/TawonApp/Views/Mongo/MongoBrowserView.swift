@@ -16,6 +16,8 @@ public struct MongoBrowserView: View {
     @LocalState private var errorMessage: String?
     @LocalState private var showInsertSheet: Bool = false
     @LocalState private var newDocJSON: String = "{\n  \"name\": \"example\",\n  \"active\": true\n}"
+    @LocalState private var aggregateMode: Bool = false
+    @LocalState private var pipelineJSON: String = "[\n  { \"$match\": {} },\n  { \"$limit\": 50 }\n]"
 
     public init(state: AppState, tab: WorkspaceTab) {
         self.state = state
@@ -116,13 +118,30 @@ public struct MongoBrowserView: View {
                 GlassEffectContainer(spacing: 6) {
                     HStack(spacing: 6) {
                         Button {
-                            Task { await loadDocuments() }
+                            aggregateMode.toggle()
+                        } label: {
+                            Label(aggregateMode ? "Find" : "Aggregate", systemImage: aggregateMode ? "doc.text.magnifyingglass" : "point.3.connected.trianglepath.dotted")
+                                .font(.system(size: 11.5, weight: .medium))
+                                .padding(.horizontal, 10)
+                                .frame(height: 28)
+                        }
+                        .buttonStyle(.plain)
+                        .glassEffect(.regular.tint(aggregateMode ? TawonTheme.explainCyan.opacity(0.25) : Color.clear).interactive(), in: .capsule)
+
+                        Button {
+                            Task {
+                                if aggregateMode {
+                                    await runAggregation()
+                                } else {
+                                    await loadDocuments()
+                                }
+                            }
                         } label: {
                             Group {
                                 if isLoading {
                                     ProgressView().controlSize(.mini)
                                 } else {
-                                    Label("Find", systemImage: "play.fill")
+                                    Label(aggregateMode ? "Run Pipeline" : "Find", systemImage: "play.fill")
                                         .font(.system(size: 11.5, weight: .semibold))
                                 }
                             }
@@ -158,6 +177,29 @@ public struct MongoBrowserView: View {
                 .padding(.horizontal, 12)
                 .padding(.vertical, 6)
                 .glassEffect(.regular.tint(TawonTheme.prodRed.opacity(0.22)), in: RoundedRectangle(cornerRadius: 10))
+            }
+
+            if aggregateMode {
+                VStack(alignment: .leading, spacing: 4) {
+                    HStack {
+                        Text("AGGREGATION PIPELINE (JSON ARRAY)")
+                            .font(.system(size: 10, weight: .bold))
+                            .foregroundStyle(.secondary)
+                        Spacer()
+                        Button("Group Count Template") {
+                            pipelineJSON = "[\n  { \"$group\": { \"_id\": \"$status\", \"count\": { \"$sum\": 1 } } },\n  { \"$sort\": { \"count\": -1 } }\n]"
+                        }
+                        .buttonStyle(.plain)
+                        .font(.caption)
+                        .foregroundStyle(TawonTheme.accentBlue)
+                    }
+                    TextEditor(text: $pipelineJSON)
+                        .font(.system(size: 12, design: .monospaced))
+                        .frame(height: 84)
+                        .padding(4)
+                        .background(TawonTheme.canvasBg, in: RoundedRectangle(cornerRadius: 8))
+                        .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(TawonTheme.cardStroke, lineWidth: 0.75))
+                }
             }
 
             HSplitView {
@@ -265,6 +307,27 @@ public struct MongoBrowserView: View {
         await state.loadTables(connectionId: cid, database: database, schema: "")
         if collection.isEmpty, let first = state.tablesByKey["\(cid)|\(database)|"]?.first?.name {
             collection = first
+        }
+    }
+
+    private func runAggregation() async {
+        guard let cid = tab.connectionId, !collection.isEmpty else { return }
+        isLoading = true
+        defer { isLoading = false }
+        do {
+            documents = try await state.mongoAggregate(
+                connectionId: cid,
+                database: database,
+                collection: collection,
+                pipelineJson: pipelineJSON,
+                limit: 100
+            )
+            errorMessage = nil
+            selectedDocID = documents.first?.id
+            editorJSON = documents.first?.json ?? ""
+            state.statusMessage = "Pipeline returned \(documents.count) document(s)"
+        } catch {
+            errorMessage = error.localizedDescription
         }
     }
 

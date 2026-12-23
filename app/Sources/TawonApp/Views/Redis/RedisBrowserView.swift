@@ -16,6 +16,9 @@ public struct RedisBrowserView: View {
     @LocalState private var newKeyValue: String = ""
     @LocalState private var newKeyTTL: String = "-1"
     @LocalState private var errorMessage: String?
+    @LocalState private var consoleMode: Bool = false
+    @LocalState private var consoleCommand: String = ""
+    @LocalState private var consoleHistory: [(cmd: String, output: String, durationMs: Int64, isError: Bool)] = []
 
     public init(state: AppState, tab: WorkspaceTab) {
         self.state = state
@@ -38,6 +41,17 @@ public struct RedisBrowserView: View {
 
                 GlassEffectContainer(spacing: 6) {
                     HStack(spacing: 6) {
+                        Button {
+                            consoleMode.toggle()
+                        } label: {
+                            Label(consoleMode ? "Key Browser" : "Console", systemImage: consoleMode ? "key" : "terminal")
+                                .font(.system(size: 11.5, weight: .medium))
+                                .padding(.horizontal, 10)
+                                .frame(height: 28)
+                        }
+                        .buttonStyle(.plain)
+                        .glassEffect(.regular.tint(consoleMode ? TawonTheme.accentBlue.opacity(0.25) : Color.clear).interactive(), in: .capsule)
+
                         Button {
                             Task { await scan() }
                         } label: {
@@ -66,6 +80,9 @@ public struct RedisBrowserView: View {
                 Text(err).font(.caption.monospaced()).foregroundStyle(TawonTheme.prodRed)
             }
 
+            if consoleMode {
+                redisConsoleView
+            } else {
             HSplitView {
                 // Left: Key list
                 List(keys, selection: $selectedKey) { item in
@@ -181,6 +198,7 @@ public struct RedisBrowserView: View {
             }
             .background(TawonTheme.canvasBg, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
             .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(TawonTheme.cardStroke, lineWidth: 0.75))
+            }
         }
         .task { await scan() }
         .sheet(isPresented: $showNewKeySheet) {
@@ -211,6 +229,102 @@ public struct RedisBrowserView: View {
             }
             .padding(16)
             .frame(width: 420, height: 260)
+        }
+    }
+
+    private var redisConsoleView: some View {
+        VStack(spacing: 0) {
+            HStack(spacing: 6) {
+                ForEach(["PING", "DBSIZE", "INFO server", "CLIENT LIST"], id: \.self) { quick in
+                    Button(quick) {
+                        consoleCommand = quick
+                        Task { await runConsoleCommand() }
+                    }
+                    .buttonStyle(.glass)
+                    .controlSize(.mini)
+                }
+                Spacer()
+                if !consoleHistory.isEmpty {
+                    Button("Clear") { consoleHistory.removeAll() }
+                        .buttonStyle(.plain)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 8)
+            .background(.bar)
+
+            Divider()
+
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 10) {
+                    if consoleHistory.isEmpty {
+                        Text("Run any Redis command (e.g. GET key, HGETALL user:1, INFO memory, DBSIZE). Write commands are blocked on read-only connections.")
+                            .font(.system(size: 12))
+                            .foregroundStyle(.secondary)
+                            .padding(12)
+                    }
+                    ForEach(Array(consoleHistory.enumerated()), id: \.offset) { _, entry in
+                        VStack(alignment: .leading, spacing: 4) {
+                            HStack {
+                                Text("> \(entry.cmd)")
+                                    .font(.system(size: 12, weight: .semibold, design: .monospaced))
+                                    .foregroundStyle(TawonTheme.accentBlue)
+                                Spacer()
+                                Text("\(entry.durationMs) ms")
+                                    .font(.system(size: 10, design: .monospaced))
+                                    .foregroundStyle(.tertiary)
+                            }
+                            Text(entry.output)
+                                .font(.system(size: 11.5, design: .monospaced))
+                                .foregroundStyle(entry.isError ? TawonTheme.prodRed : .primary)
+                                .textSelection(.enabled)
+                        }
+                        .padding(10)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 8))
+                    }
+                }
+                .padding(12)
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+
+            Divider()
+
+            HStack(spacing: 8) {
+                Text(">")
+                    .font(.system(size: 13, weight: .bold, design: .monospaced))
+                    .foregroundStyle(TawonTheme.runGreen)
+                TextField("Redis command (e.g. GET mykey)", text: $consoleCommand)
+                    .textFieldStyle(.plain)
+                    .font(.system(size: 12.5, design: .monospaced))
+                    .onSubmit { Task { await runConsoleCommand() } }
+                Button("Run") {
+                    Task { await runConsoleCommand() }
+                }
+                .buttonStyle(.glassProminent)
+                .controlSize(.small)
+                .disabled(consoleCommand.trimmingCharacters(in: .whitespaces).isEmpty)
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 8)
+            .background(.bar)
+        }
+        .background(TawonTheme.canvasBg, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(TawonTheme.cardStroke, lineWidth: 0.75))
+    }
+
+    private func runConsoleCommand() async {
+        guard let cid = tab.connectionId else { return }
+        let cmd = consoleCommand.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !cmd.isEmpty else { return }
+        consoleCommand = ""
+        do {
+            let res = try await state.redisRunCommand(connectionId: cid, command: cmd)
+            consoleHistory.append((cmd: res.command, output: res.output, durationMs: res.durationMs, isError: false))
+        } catch {
+            consoleHistory.append((cmd: cmd, output: error.localizedDescription, durationMs: 0, isError: true))
         }
     }
 

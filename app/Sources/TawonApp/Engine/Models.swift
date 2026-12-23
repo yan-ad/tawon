@@ -1017,3 +1017,73 @@ public struct RenameTableRequest: Codable, Sendable {
     public let oldName: String
     public let newName: String
 }
+
+public struct LineageNode: Codable, Sendable, Identifiable, Hashable {
+    public let id: String
+    public let label: String
+    public let kind: String // "source_table" | "cte" | "target" | "output"
+    public let columns: [String]
+}
+
+public struct LineageEdge: Codable, Sendable, Identifiable, Hashable {
+    public let sourceNode: String
+    public let sourceColumn: String
+    public let targetNode: String
+    public let targetColumn: String
+    public let expression: String
+    public let transform: String // "direct" | "alias" | "expression" | "aggregate"
+    public var id: String { "\(sourceNode).\(sourceColumn)->\(targetNode).\(targetColumn)" }
+}
+
+public struct LineageGraph: Codable, Sendable, Hashable {
+    public let targetObject: String?
+    public let nodes: [LineageNode]
+    public let edges: [LineageEdge]
+}
+
+public struct PinnedItem: Codable, Sendable, Identifiable, Hashable {
+    public let id: String
+    public let connectionId: String
+    public let database: String?
+    public let schema: String?
+    public let name: String
+    public let kind: String
+    public let pinnedAt: String?
+}
+
+public struct NamespaceDDLRequest: Codable, Sendable {
+    public let connectionId: String
+    public let database: String?
+    public let schema: String?
+    public let action: String // "create_database" | "drop_database" | "create_schema" | "drop_schema"
+    public let name: String
+}
+
+public struct SSHConfigHost: Codable, Sendable, Identifiable, Hashable {
+    public let alias: String
+    public let hostName: String
+    public let port: Int
+    public let user: String?
+    public let identityFile: String?
+    public let proxyJump: String?
+    public var id: String { alias }
+}
+
+public struct ExternalImportResult: Codable, Sendable {
+    public let format: String
+    public let imported: Int
+    public let connections: [ConnectionConfig]
+    public let warnings: [String]?
+}
+
+public struct VaultImportResult: Codable, Sendable {
+    public let connectionsImported: Int
+    public let snippetsImported: Int
+    public let settingsRestored: Bool
+}
+
+public struct RedisCommandResult: Codable, Sendable {
+    public let command: String
+    public let output: String
+    public let durationMs: Int64
+}

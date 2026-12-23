@@ -36,6 +36,11 @@ func (s *Service) ParseConnectionURI(rawURI string) (*types.ConnectionConfig, er
 		}, nil
 	}
 
+	// tawon://connect?engine=postgres&host=...&port=...&db=...&user=...&name=... deep link
+	if strings.HasPrefix(strings.ToLower(trimmed), "tawon://") {
+		return parseTawonDeepLink(trimmed)
+	}
+
 	u, err := url.Parse(trimmed)
 	if err != nil || u.Scheme == "" {
 		return nil, fmt.Errorf("invalid connection URI %q", trimmed)
