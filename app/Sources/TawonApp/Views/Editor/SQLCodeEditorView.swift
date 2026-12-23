@@ -7,31 +7,27 @@ import SwiftUI
 /// - Adaptive Dark/Light SQL syntax highlighting
 /// - Active statement teal/green bounding frame + clickable gutter play triangle
 /// - Cmd+Enter statement-at-caret execution + schema-aware completion
-public struct SQLCodeEditorView: NSViewRepresentable {
-    @Binding public var text: String
-    public var catalog: CompletionCatalog?
-    public var fontSize: CGFloat
-    public var onExecute: (String) -> Void
+struct SQLCodeEditorView: NSViewRepresentable {
+    let tab: WorkspaceTab
+    var catalog: CompletionCatalog?
+    var fontSize: CGFloat
+    var indentWidth: Int
+    var wrapsLines: Bool
+    var onCommand: (AppCommand) -> Void
+    var onFocus: () -> Void
 
-    public init(text: Binding<String>, catalog: CompletionCatalog?, fontSize: CGFloat = 13.5, onExecute: @escaping (String) -> Void) {
-        self._text = text
-        self.catalog = catalog
-        self.fontSize = fontSize
-        self.onExecute = onExecute
-    }
-
-    public func makeCoordinator() -> Coordinator {
+    func makeCoordinator() -> Coordinator {
         Coordinator(self)
     }
 
-    public func sizeThatFits(_ proposal: ProposedViewSize, nsView: SQLCodeEditorContainerView, context: Context) -> CGSize? {
+    func sizeThatFits(_ proposal: ProposedViewSize, nsView: SQLCodeEditorContainerView, context: Context) -> CGSize? {
         CGSize(
             width: max(proposal.width ?? 600, 100),
             height: max(proposal.height ?? 320, 80)
         )
     }
 
-    public func makeNSView(context: Context) -> SQLCodeEditorContainerView {
+    func makeNSView(context: Context) -> SQLCodeEditorContainerView {
         let initialRect = NSRect(x: 0, y: 0, width: 640, height: 360)
         let container = SQLCodeEditorContainerView(frame: initialRect)
         let scrollView = container.scrollView
@@ -47,6 +43,9 @@ public struct SQLCodeEditorView: NSViewRepresentable {
         scrollView.contentView.postsBoundsChangedNotifications = true
 
         let textView = SQLTextView(frame: NSRect(x: 0, y: 0, width: 580, height: 360))
+        // Statement frames and the gutter need NSLayoutManager. Asking for it here moves the view to TextKit 1
+        // up front; the first ask used to come mid-draw, which left the text blank until the next redraw.
+        _ = textView.layoutManager
         textView.textContainer?.widthTracksTextView = true
         textView.textContainer?.containerSize = NSSize(width: 580, height: CGFloat.greatestFiniteMagnitude)
         textView.minSize = NSSize(width: 0, height: 360)
@@ -78,9 +77,13 @@ public struct SQLCodeEditorView: NSViewRepresentable {
         textView.drawsBackground = true
         textView.backgroundColor = TawonTheme.nsEditorBg
         textView.delegate = context.coordinator
-        textView.onExecuteShortcut = { [weak coordinator = context.coordinator] sql in
-            coordinator?.parent.onExecute(sql)
+        textView.onCommand = { [weak coordinator = context.coordinator] command in
+            coordinator?.parent.onCommand(command)
         }
+        textView.onFocus = { [weak coordinator = context.coordinator] in
+            coordinator?.parent.onFocus()
+        }
+        textView.indentWidth = indentWidth
         textView.completionProvider = { [weak coordinator = context.coordinator] in
             coordinator?.buildCompletionCandidates() ?? []
         }
@@ -89,26 +92,30 @@ public struct SQLCodeEditorView: NSViewRepresentable {
 
         container.gutterView.textView = textView
         container.gutterView.onClickRun = { [weak tv = textView] in
-            guard let tv else { return }
-            let sql = tv.extractStatementAtSelection()
-            if !sql.isEmpty {
-                tv.onExecuteShortcut?(sql)
-            }
+            tv?.onCommand?(.execute)
         }
 
         context.coordinator.observeScroll(clipView: scrollView.contentView, gutter: container.gutterView)
         context.coordinator.textView = textView
         context.coordinator.gutterView = container.gutterView
 
-        textView.string = text
+        textView.string = tab.sqlText
         SQLSyntaxHighlighter.highlight(textView: textView)
-        textView.needsDisplay = true
-        container.gutterView.needsDisplay = true
+        textView.setWrapsLines(wrapsLines)
+        let length = (tab.sqlText as NSString).length
+        let saved = tab.editorSelection ?? NSRange(location: length, length: 0)
+        if NSMaxRange(saved) <= length { textView.setSelectedRange(saved) }
+        tab.editor = textView
+        DispatchQueue.main.async { [weak textView] in
+            guard let textView, let window = textView.window, window.attachedSheet == nil else { return }
+            window.makeFirstResponder(textView)
+            textView.scrollRangeToVisible(textView.selectedRange())
+        }
 
         return container
     }
 
-    public func updateNSView(_ nsView: SQLCodeEditorContainerView, context: Context) {
+    func updateNSView(_ nsView: SQLCodeEditorContainerView, context: Context) {
         context.coordinator.parent = self
         guard let textView = nsView.scrollView.documentView as? SQLTextView else { return }
         if textView.font?.pointSize != fontSize {
@@ -117,25 +124,27 @@ public struct SQLCodeEditorView: NSViewRepresentable {
             textView.needsDisplay = true
             nsView.gutterView.needsDisplay = true
         }
+        textView.indentWidth = indentWidth
+        if textView.wrapsLines != wrapsLines {
+            textView.setWrapsLines(wrapsLines)
+            nsView.needsLayout = true
+        }
+        let text = tab.sqlText
         if textView.string != text {
-            let selected = textView.selectedRange()
-            textView.string = text
-            SQLSyntaxHighlighter.highlight(textView: textView)
-            let clamped = NSRange(location: min(selected.location, (text as NSString).length), length: 0)
-            textView.setSelectedRange(clamped)
-            textView.needsDisplay = true
-            nsView.gutterView.needsDisplay = true
+            // Goes through the undo stack, so formatting or loading a snippet can be undone.
+            let caret = min(textView.selectedRange().location, (text as NSString).length)
+            textView.apply(SQLTextCommands.Edit(text: text, selection: NSRange(location: caret, length: 0)))
         }
     }
 
     @MainActor
-    public final class Coordinator: NSObject, NSTextViewDelegate {
-        public var parent: SQLCodeEditorView
+    final class Coordinator: NSObject, NSTextViewDelegate {
+        var parent: SQLCodeEditorView
         weak var textView: SQLTextView?
         weak var gutterView: LineNumberGutterView?
         private var boundsObserver: NSObjectProtocol?
 
-        public init(_ parent: SQLCodeEditorView) {
+        init(_ parent: SQLCodeEditorView) {
             self.parent = parent
         }
 
@@ -157,21 +166,25 @@ public struct SQLCodeEditorView: NSViewRepresentable {
             }
         }
 
-        public func textDidChange(_ notification: Notification) {
+        func textDidChange(_ notification: Notification) {
             guard let tv = notification.object as? SQLTextView else { return }
-            parent.text = tv.string
+            if parent.tab.sqlText != tv.string {
+                parent.tab.sqlText = tv.string
+                parent.tab.isModified = true
+            }
             SQLSyntaxHighlighter.highlight(textView: tv)
             tv.needsDisplay = true
             gutterView?.needsDisplay = true
         }
 
-        public func textViewDidChangeSelection(_ notification: Notification) {
+        func textViewDidChangeSelection(_ notification: Notification) {
             guard let tv = notification.object as? SQLTextView else { return }
+            parent.tab.editorSelection = tv.selectedRange()
             tv.needsDisplay = true
             gutterView?.needsDisplay = true
         }
 
-        public func textView(
+        func textView(
             _ textView: NSTextView,
             completions words: [String],
             forPartialWordRange charRange: NSRange,
@@ -199,12 +212,12 @@ public struct SQLCodeEditorView: NSViewRepresentable {
 }
 
 /// Hard-clipped host NSView placing LineNumberGutterView and NSScrollView side-by-side.
-public final class SQLCodeEditorContainerView: NSView {
+final class SQLCodeEditorContainerView: NSView {
     let gutterWidth: CGFloat = 58
     let gutterView: LineNumberGutterView
     let scrollView: NSScrollView
 
-    override public init(frame frameRect: NSRect) {
+    override init(frame frameRect: NSRect) {
         self.gutterView = LineNumberGutterView(frame: NSRect(x: 0, y: 0, width: 58, height: frameRect.height))
         self.scrollView = NSScrollView(frame: NSRect(x: 58, y: 0, width: max(frameRect.width - 58, 100), height: frameRect.height))
         super.init(frame: frameRect)
@@ -216,22 +229,23 @@ public final class SQLCodeEditorContainerView: NSView {
 
     required init?(coder: NSCoder) { fatalError("init(coder:) not supported") }
 
-    override public func layout() {
+    override func layout() {
         super.layout()
         gutterView.frame = NSRect(x: 0, y: 0, width: gutterWidth, height: bounds.height)
         scrollView.frame = NSRect(x: gutterWidth, y: 0, width: max(bounds.width - gutterWidth, 60), height: bounds.height)
-        if let tv = scrollView.documentView as? NSTextView {
+        if let tv = scrollView.documentView as? SQLTextView {
             let contentWidth = max(scrollView.contentSize.width, 100)
             let contentHeight = max(scrollView.contentSize.height, 100)
-            if tv.frame.width != contentWidth || tv.frame.height < contentHeight {
-                tv.minSize = NSSize(width: contentWidth, height: contentHeight)
-                tv.frame = NSRect(x: 0, y: 0, width: contentWidth, height: max(tv.frame.height, contentHeight))
+            tv.minSize = NSSize(width: contentWidth, height: contentHeight)
+            let width = tv.wrapsLines ? contentWidth : max(tv.frame.width, contentWidth)
+            if tv.frame.width != width || tv.frame.height < contentHeight {
+                tv.frame = NSRect(x: 0, y: 0, width: width, height: max(tv.frame.height, contentHeight))
             }
         }
         gutterView.needsDisplay = true
     }
 
-    override public func viewDidChangeEffectiveAppearance() {
+    override func viewDidChangeEffectiveAppearance() {
         super.viewDidChangeEffectiveAppearance()
         if let tv = scrollView.documentView as? NSTextView {
             SQLSyntaxHighlighter.highlight(textView: tv)
@@ -243,8 +257,60 @@ public final class SQLCodeEditorContainerView: NSView {
 
 /// Custom NSTextView that draws current-line tint and active SQL statement bounding frame.
 final class SQLTextView: NSTextView {
-    var onExecuteShortcut: ((String) -> Void)?
+    var onCommand: ((AppCommand) -> Void)?
+    var onFocus: (() -> Void)?
     var completionProvider: (() -> [String])?
+    var indentWidth = 4
+    private(set) var wrapsLines = true
+    /// Character offsets of bookmarked lines.
+    private(set) var bookmarks: [Int] = []
+    private var lastEditLocation: Int?
+    private var cachedStatements: [NSRange]?
+
+    override var string: String {
+        didSet { cachedStatements = nil }
+    }
+
+    override func shouldChangeText(in affectedCharRange: NSRange, replacementString: String?) -> Bool {
+        let allowed = super.shouldChangeText(in: affectedCharRange, replacementString: replacementString)
+        if allowed, let replacementString {
+            let delta = replacementString.utf16.count - affectedCharRange.length
+            bookmarks = bookmarks.map { $0 >= NSMaxRange(affectedCharRange) ? $0 + delta : min($0, affectedCharRange.location) }
+            lastEditLocation = affectedCharRange.location + replacementString.utf16.count
+        }
+        return allowed
+    }
+
+    override func didChangeText() {
+        cachedStatements = nil
+        super.didChangeText()
+    }
+
+    override func becomeFirstResponder() -> Bool {
+        let accepted = super.becomeFirstResponder()
+        if accepted { onFocus?() }
+        return accepted
+    }
+
+    func setWrapsLines(_ wraps: Bool) {
+        wrapsLines = wraps
+        guard let textContainer else { return }
+        textContainer.widthTracksTextView = wraps
+        isHorizontallyResizable = !wraps
+        autoresizingMask = wraps ? [.width] : []
+        textContainer.size = NSSize(
+            width: wraps ? max(bounds.width - 2 * textContainerInset.width, 40) : .greatestFiniteMagnitude,
+            height: .greatestFiniteMagnitude
+        )
+        needsDisplay = true
+    }
+
+    private var statements: [NSRange] {
+        if let cachedStatements { return cachedStatements }
+        let computed = SQLTextCommands.statements(in: string)
+        cachedStatements = computed
+        return computed
+    }
 
     override func drawBackground(in rect: NSRect) {
         super.drawBackground(in: rect)
@@ -299,66 +365,157 @@ final class SQLTextView: NSTextView {
         }
     }
 
+    // MARK: - Keyboard
+
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
-        let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
-        if flags == .command && (event.keyCode == 36 || event.keyCode == 76) {
-            let sql = extractStatementAtSelection()
-            if !sql.isEmpty {
-                onExecuteShortcut?(sql)
-            }
+        if window?.firstResponder === self, let command = AppCommand.editorCommand(for: event) {
+            onCommand?(command)
             return true
         }
         return super.performKeyEquivalent(with: event)
     }
 
-    override func insertTab(_ sender: Any?) {
-        insertText("    ", replacementRange: selectedRange())
+    override func keyDown(with event: NSEvent) {
+        // Option-only and function-key shortcuts arrive here rather than as key equivalents.
+        if !hasMarkedText(), let command = AppCommand.editorCommand(for: event) {
+            onCommand?(command)
+            return
+        }
+        super.keyDown(with: event)
     }
+
+    override func insertTab(_ sender: Any?) {
+        let selection = selectedRange()
+        if (string as NSString).substring(with: selection).contains("\n") {
+            apply(SQLTextCommands.indent(string, selection, width: indentWidth))
+        } else {
+            insertText(String(repeating: " ", count: indentWidth), replacementRange: selection)
+        }
+    }
+
+    override func insertNewline(_ sender: Any?) {
+        let ns = string as NSString
+        let location = selectedRange().location
+        let line = ns.substring(with: NSRange(location: ns.lineRange(for: NSRange(location: location, length: 0)).location, length: location - ns.lineRange(for: NSRange(location: location, length: 0)).location))
+        insertText("\n" + line.prefix { $0 == " " || $0 == "\t" }, replacementRange: selectedRange())
+    }
+
+    // MARK: - Commands
+
+    /// Runs a text command. Returns false when the command is not one the editor owns.
+    @discardableResult
+    func perform(_ command: AppCommand, keywords: Set<String> = Set(SQLSyntaxHighlighter.keywords), columns: [String: [String]] = [:]) -> Bool {
+        let selection = selectedRange()
+        switch command {
+        case .toggleLineComment: apply(SQLTextCommands.toggleLineComment(string, selection))
+        case .toggleBlockComment: apply(SQLTextCommands.toggleBlockComment(string, selection))
+        case .insertLineBelow: apply(SQLTextCommands.insertLineBelow(string, selection))
+        case .joinLines: apply(SQLTextCommands.joinLines(string, selection))
+        case .duplicateLine, .copyLineDown: apply(SQLTextCommands.copyLines(string, selection, down: true))
+        case .copyLineUp: apply(SQLTextCommands.copyLines(string, selection, down: false))
+        case .deleteLine: apply(SQLTextCommands.deleteLines(string, selection))
+        case .moveLineUp: apply(SQLTextCommands.moveLines(string, selection, down: false))
+        case .moveLineDown: apply(SQLTextCommands.moveLines(string, selection, down: true))
+        case .outdent: apply(SQLTextCommands.outdent(string, selection, width: indentWidth))
+        case .uppercaseSelection: apply(SQLTextCommands.transformSelection(string, selection) { $0.uppercased() })
+        case .lowercaseSelection: apply(SQLTextCommands.transformSelection(string, selection) { $0.lowercased() })
+        case .toggleCase: apply(SQLTextCommands.transformSelection(string, selection, SQLTextCommands.toggledCase))
+        case .cycleNamingStyle: apply(SQLTextCommands.transformSelection(string, selection, SQLTextCommands.nextNamingStyle))
+        case .uppercaseKeywords, .lowercaseKeywords:
+            let updated = SQLTextCommands.setKeywordCase(string, keywords: keywords, upper: command == .uppercaseKeywords)
+            apply(SQLTextCommands.Edit(text: updated, selection: selection))
+        case .compressSQL:
+            let updated = SQLTextCommands.compress(string)
+            apply(SQLTextCommands.Edit(text: updated, selection: NSRange(location: updated.utf16.count, length: 0)))
+        case .pasteAsInCondition:
+            guard let pasted = NSPasteboard.general.string(forType: .string),
+                  let condition = SQLTextCommands.inCondition(from: pasted) else { NSSound.beep(); return true }
+            insertText(condition, replacementRange: selection)
+        case .expandStar:
+            guard let range = activeStatementNSRange() else { NSSound.beep(); return true }
+            apply(SQLTextCommands.expandStar(string, statement: range, columns: columns))
+        case .selectStatement:
+            if let range = activeStatementNSRange() { reveal(range) }
+        case .statementStart:
+            if let range = activeStatementNSRange() { reveal(NSRange(location: range.location, length: 0)) }
+        case .previousStatement, .nextStatement:
+            guard let index = SQLTextCommands.statementIndex(at: selection.location, in: statements, text: string) else { return true }
+            let target = index + (command == .nextStatement ? 1 : -1)
+            if statements.indices.contains(target) { reveal(NSRange(location: statements[target].location, length: 0)) }
+        case .lastEditLocation:
+            if let lastEditLocation { reveal(NSRange(location: min(lastEditLocation, (string as NSString).length), length: 0)) }
+        case .toggleBookmark:
+            let line = (string as NSString).lineRange(for: NSRange(location: selection.location, length: 0)).location
+            if let index = bookmarks.firstIndex(of: line) { bookmarks.remove(at: index) } else { bookmarks.append(line) }
+            bookmarks.sort()
+            enclosingScrollView?.superview?.subviews.forEach { $0.needsDisplay = true }
+        case .nextBookmark:
+            if let next = bookmarks.first(where: { $0 > selection.location }) ?? bookmarks.first { reveal(NSRange(location: next, length: 0)) }
+        case .previousBookmark:
+            let line = (string as NSString).lineRange(for: NSRange(location: selection.location, length: 0)).location
+            if let previous = bookmarks.last(where: { $0 < line }) ?? bookmarks.last { reveal(NSRange(location: previous, length: 0)) }
+        case .triggerCompletion: complete(nil)
+        case .find, .replace:
+            let item = NSMenuItem()
+            item.tag = (command == .find ? NSTextFinder.Action.showFindInterface : .showReplaceInterface).rawValue
+            window?.makeFirstResponder(self)
+            performTextFinderAction(item)
+        default: return false
+        }
+        return true
+    }
+
+    func goToLine(_ number: Int) {
+        let ns = string as NSString
+        var location = 0
+        for _ in 1..<max(1, number) {
+            let next = NSMaxRange(ns.lineRange(for: NSRange(location: location, length: 0)))
+            if next >= ns.length { location = ns.length; break }
+            location = next
+        }
+        window?.makeFirstResponder(self)
+        reveal(NSRange(location: location, length: 0))
+    }
+
+    private func reveal(_ range: NSRange) {
+        setSelectedRange(range)
+        scrollRangeToVisible(range)
+    }
+
+    /// Applies an edit as one undoable change, touching only the part of the text that differs.
+    func apply(_ edit: SQLTextCommands.Edit?) {
+        guard let edit else { NSSound.beep(); return }
+        let old = Array(string.utf16), new = Array(edit.text.utf16)
+        if old != new {
+            var prefix = 0
+            while prefix < min(old.count, new.count), old[prefix] == new[prefix] { prefix += 1 }
+            var suffix = 0
+            while suffix < min(old.count, new.count) - prefix, old[old.count - 1 - suffix] == new[new.count - 1 - suffix] { suffix += 1 }
+            // Never cut a surrogate pair in half.
+            if prefix > 0, UTF16.isLeadSurrogate(old[prefix - 1]) { prefix -= 1 }
+            if suffix > 0, UTF16.isTrailSurrogate(old[old.count - suffix]) { suffix -= 1 }
+            let range = NSRange(location: prefix, length: old.count - prefix - suffix)
+            let replacement = String(decoding: new[prefix..<(new.count - suffix)], as: UTF16.self)
+            guard shouldChangeText(in: range, replacementString: replacement) else { return }
+            textStorage?.replaceCharacters(in: range, with: replacement)
+            didChangeText()
+        }
+        reveal(edit.selection)
+    }
+
+    // MARK: - Statements
 
     func activeStatementNSRange() -> NSRange? {
-        let text = string
-        guard !text.isEmpty else { return nil }
-        let sel = selectedRange()
-        let utf16Offset = min(sel.location, text.utf16.count)
-        let caretIdx = String.Index(utf16Offset: utf16Offset, in: text)
-
-        var start = text.startIndex
-        var end = text.endIndex
-
-        if let prevSemi = text[..<caretIdx].lastIndex(of: ";") {
-            start = text.index(after: prevSemi)
-        }
-        if let nextSemi = text[caretIdx...].firstIndex(of: ";") {
-            end = text.index(after: nextSemi)
-        }
-
-        while start < end && text[start].isWhitespace {
-            start = text.index(after: start)
-        }
-        while end > start {
-            let prev = text.index(before: end)
-            if text[prev].isWhitespace {
-                end = prev
-            } else {
-                break
-            }
-        }
-        guard start < end else { return nil }
-        let loc = text.utf16.distance(from: text.startIndex, to: start)
-        let len = text.utf16.distance(from: start, to: end)
-        return NSRange(location: loc, length: len)
+        let all = statements
+        return SQLTextCommands.statementIndex(at: selectedRange().location, in: all, text: string).map { all[$0] }
     }
 
+    /// The selection when there is one, else the statement at the caret.
     func extractStatementAtSelection() -> String {
-        let full = string as NSString
-        let sel = selectedRange()
-        if sel.length > 0 {
-            return full.substring(with: sel).trimmingCharacters(in: .whitespacesAndNewlines)
-        }
-        if let range = activeStatementNSRange() {
-            return full.substring(with: range).trimmingCharacters(in: .whitespacesAndNewlines)
-        }
-        return string.trimmingCharacters(in: .whitespacesAndNewlines)
+        let selection = selectedRange()
+        let range = selection.length > 0 ? selection : activeStatementNSRange()
+        guard let range else { return "" }
+        return (string as NSString).substring(with: range).trimmingCharacters(in: .whitespacesAndNewlines)
     }
 }
 
@@ -396,8 +553,9 @@ enum SQLSyntaxHighlighter {
         let fullRange = NSRange(location: 0, length: (fullText as NSString).length)
         guard fullRange.length > 0 else { return }
 
-        let baseFont = NSFont.monospacedSystemFont(ofSize: 13.5, weight: .regular)
-        let keywordFont = NSFont.monospacedSystemFont(ofSize: 13.5, weight: .semibold)
+        let size = textView.font?.pointSize ?? 13
+        let baseFont = NSFont.monospacedSystemFont(ofSize: size, weight: .regular)
+        let keywordFont = NSFont.monospacedSystemFont(ofSize: size, weight: .semibold)
         let paragraph = NSMutableParagraphStyle()
         paragraph.lineSpacing = 3
 
@@ -510,6 +668,11 @@ final class LineNumberGutterView: NSView {
                     NSColor.systemGreen.withAlphaComponent(0.85).setStroke()
                     tri.lineWidth = 1.3
                     tri.stroke()
+                }
+
+                if textView.bookmarks.contains(where: { NSLocationInRange($0, lineRange) }) {
+                    NSColor.controlAccentColor.setFill()
+                    NSBezierPath(roundedRect: NSRect(x: 2, y: y + 3, width: 3, height: lineFrag.height - 6), xRadius: 1.5, yRadius: 1.5).fill()
                 }
 
                 let label = "\(lineNumber)" as NSString

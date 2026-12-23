@@ -36,7 +36,7 @@ public struct SchemaDiffSheet: View {
                 }
                 Spacer()
                 Button("Close") { dismiss() }
-                    .buttonStyle(.glass)
+                    .buttonStyle(.bordered)
                     .keyboardShortcut(.cancelAction)
             }
             .padding(14)
@@ -81,7 +81,7 @@ public struct SchemaDiffSheet: View {
                         Label("Compare", systemImage: "arrow.left.arrow.right")
                     }
                 }
-                .buttonStyle(.glassProminent)
+                .buttonStyle(.borderedProminent)
                 .disabled(isComparing || sourceConnID.isEmpty || targetConnID.isEmpty)
             }
             .padding(14)
@@ -168,7 +168,7 @@ public struct SchemaDiffSheet: View {
                                 .frame(maxWidth: .infinity, alignment: .leading)
                                 .padding(12)
                         }
-                        .background(.ultraThinMaterial)
+                        .background(TawonTheme.muted.opacity(0.4))
                     }
                     .frame(minWidth: 340)
                 }

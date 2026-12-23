@@ -32,7 +32,7 @@ public struct SQLFolderRunnerSheet: View {
                     .font(.headline)
                 Spacer()
                 Button("Close") { dismiss() }
-                    .buttonStyle(.glass)
+                    .buttonStyle(.bordered)
                     .keyboardShortcut(.cancelAction)
             }
             .padding(14)
@@ -58,11 +58,11 @@ public struct SQLFolderRunnerSheet: View {
                         Task { await scanFolder() }
                     }
                 }
-                .buttonStyle(.glass)
+                .buttonStyle(.bordered)
                 Button("Scan") {
                     Task { await scanFolder() }
                 }
-                .buttonStyle(.glass)
+                .buttonStyle(.bordered)
                 .disabled(dirPath.trimmingCharacters(in: .whitespaces).isEmpty)
             }
             .padding(12)
@@ -198,7 +198,7 @@ public struct SQLFolderRunnerSheet: View {
                 } label: {
                     if isBusy { ProgressView().controlSize(.small) } else { Label("Run \(selectedPaths.count) Selected File(s)", systemImage: "play.fill") }
                 }
-                .buttonStyle(.glassProminent)
+                .buttonStyle(.borderedProminent)
                 .disabled(isBusy || connID.isEmpty || selectedPaths.isEmpty)
             }
             .padding(14)

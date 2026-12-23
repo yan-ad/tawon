@@ -69,7 +69,7 @@ public struct QueryParamsSheet: View {
                 Button("Cancel") {
                     onCancel()
                 }
-                .buttonStyle(.glass)
+                .buttonStyle(.bordered)
                 .keyboardShortcut(.cancelAction)
 
                 Button("Execute Query") {
@@ -79,7 +79,7 @@ public struct QueryParamsSheet: View {
                         await state.executeWithParameters(tab: tab, rawSQL: rawSQL, values: boundValues)
                     }
                 }
-                .buttonStyle(.glassProminent)
+                .buttonStyle(.borderedProminent)
                 .keyboardShortcut(.defaultAction)
             }
         }

@@ -44,7 +44,7 @@ public struct NamespaceDDLSheet: View {
                     .font(.headline)
                 Spacer()
                 Button("Cancel") { onDone() }
-                    .buttonStyle(.glass)
+                    .buttonStyle(.bordered)
                     .keyboardShortcut(.cancelAction)
             }
 
@@ -76,7 +76,7 @@ public struct NamespaceDDLSheet: View {
                         Text(titleText)
                     }
                 }
-                .buttonStyle(.glassProminent)
+                .buttonStyle(.borderedProminent)
                 .keyboardShortcut(.defaultAction)
                 .disabled(isBusy || name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             }

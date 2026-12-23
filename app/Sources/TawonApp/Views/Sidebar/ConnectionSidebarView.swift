@@ -1,323 +1,313 @@
 import AppKit
 import SwiftUI
 
-/// Native macOS 26 floating Liquid Glass connection & schema sidebar.
-public struct ConnectionSidebarView: View {
-    @Bindable public var state: AppState
-    @LocalState private var searchText: String = ""
-    @LocalState private var useRegex: Bool = false
-    @LocalState private var envFilter: EnvironmentTag? = nil
-    @LocalState private var collapsedFolders: Set<String> = []
+/// Connection tree, laid straight on the window canvas.
+struct ConnectionSidebarView: View {
+    @Bindable var state: AppState
+    @LocalState private var searchText = ""
+    @LocalState private var useRegex = false
+    @LocalState private var envFilter: EnvironmentTag?
+    @LocalState private var connectedOnly = false
+    @LocalState private var sortByType = false
+    @LocalState private var showNewGroup = false
+    @LocalState private var newGroupName = ""
+    @FocusState private var searchFocused: Bool
 
-    public init(state: AppState) {
-        self.state = state
+    var body: some View {
+        VStack(spacing: 0) {
+            header
+            searchRow
+            tree
+            if let endpointLabel { footer(endpointLabel) }
+        }
+        .alert("New Group", isPresented: $showNewGroup) {
+            TextField("Name", text: $newGroupName)
+            Button("Cancel", role: .cancel) {}
+            Button("Create") {
+                let name = newGroupName.trimmingCharacters(in: .whitespaces)
+                if !name.isEmpty, !state.folderNames.contains(name) { state.emptyFolders.append(name) }
+            }
+        }
+        .onChange(of: state.focusSidebarSearch) { _, requested in
+            guard requested else { return }
+            state.focusSidebarSearch = false
+            searchFocused = true
+        }
     }
 
-    public var body: some View {
-        VStack(spacing: 8) {
-            // Reserved top header space matching the native macOS 26 unified toolbar (54pt - 8pt outer top padding = 46pt)
-            Spacer()
-                .frame(height: 38)
-
-            // Search Bar Row (full width inside sidebar, aligned horizontally with the tab bar)
-            HStack(spacing: 6) {
-                Image(systemName: "magnifyingglass")
-                    .font(.system(size: 11))
-                    .foregroundStyle(.secondary)
-                TextField("Search connections…", text: $searchText)
-                    .textFieldStyle(.plain)
-                    .font(.system(size: 12))
-
-                if !searchText.isEmpty {
-                    Button {
-                        searchText = ""
-                    } label: {
-                        Image(systemName: "xmark.circle.fill")
-                            .font(.system(size: 11))
-                            .foregroundStyle(.secondary)
+    private var header: some View {
+        HStack(spacing: 2) {
+            WindowDragArea().frame(maxWidth: .infinity, maxHeight: .infinity)
+            Menu {
+                Button("New Connection…", systemImage: "externaldrive.badge.plus") { state.newConnection() }
+                Button("New Query", systemImage: "terminal") { state.perform(.newQuery) }
+                Button("New Group…", systemImage: "folder.badge.plus") {
+                    newGroupName = ""
+                    showNewGroup = true
+                }
+                Divider()
+                Menu("Import", systemImage: "square.and.arrow.down") { ImportConnectionItems(state: state) }
+                Menu("Export", systemImage: "square.and.arrow.up") {
+                    Button("Export Connections…") { state.exportConnectionsToFile() }
+                    Button("Export Encrypted Vault…") {
+                        state.vaultSheetInitialVaultTab = true
+                        state.showVaultImportSheet = true
                     }
-                    .buttonStyle(.plain)
                 }
-
-                Button {
-                    useRegex.toggle()
-                } label: {
-                    Text(".*")
-                        .font(.system(size: 10, weight: .semibold, design: .monospaced))
-                        .padding(.horizontal, 5)
-                        .padding(.vertical, 2)
-                        .background(
-                            Capsule().fill(useRegex ? Color.accentColor.opacity(0.28) : Color.primary.opacity(0.06))
-                        )
-                        .foregroundStyle(useRegex ? Color.accentColor : .secondary)
-                }
-                .buttonStyle(.plain)
-                .help("Toggle Regular Expression Search")
+            } label: {
+                ChromeGlyph(icon: "plus", size: 28, glyph: 14)
             }
-            .padding(.horizontal, 10)
-            .frame(height: 28)
-            .glassEffect(.regular, in: .capsule)
-            .padding(.horizontal, 10)
+            .chromeMenu()
+            .help("New connection, query, or group")
+            ChromeIconButton(icon: "sidebar.left", help: AppCommand.toggleSidebar.help("Hide sidebar"), size: 28, glyph: 14) { state.sidebarVisible = false }
+        }
+        .padding(.trailing, 2)
+        .frame(height: WorkspaceView.topRowHeight)
+    }
 
-            // Row 3: Quick Environment Filter Pills (All / Dev / Staging / Prod)
-            if state.connections.count > 1 {
-                HStack(spacing: 4) {
-                    envFilterPill(label: "All", tag: nil)
-                    envFilterPill(label: "Dev", tag: .development)
-                    envFilterPill(label: "Stg", tag: .staging)
-                    envFilterPill(label: "Prod", tag: .production)
-                    Spacer()
+    private var searchRow: some View {
+        SearchField(text: $searchText, prompt: "Search") {
+            Menu {
+                Picker("Environment", selection: $envFilter) {
+                    Text("All Environments").tag(EnvironmentTag?.none)
+                    ForEach(EnvironmentTag.allCases) { Text($0.label).tag(EnvironmentTag?.some($0)) }
                 }
-                .padding(.horizontal, 10)
+                Picker("Sort", selection: $sortByType) {
+                    Text("Name").tag(false)
+                    Text("Type").tag(true)
+                }
+                Toggle("Only Connected", isOn: $connectedOnly)
+                Toggle("Search with Regular Expression", isOn: $useRegex)
+                Divider()
+                Button("Locate Active Tab") { state.locateActiveTab() }.disabled(state.activeTab?.connectionId == nil)
+                Button("Collapse All") { state.collapseSidebar() }
+                Button("Refresh") { state.refreshConnectedDatabases() }
+            } label: {
+                ChromeGlyph(icon: "line.3.horizontal.decrease", size: 20, glyph: 11, tint: hasFilter ? .accentColor : TawonTheme.mutedForeground)
             }
+            .chromeMenu()
+            .help("Sort and filter")
+        }
+        .focused($searchFocused)
+        .padding(.leading, 10)
+        .padding(.trailing, 2)
+        .padding(.bottom, 8)
+    }
 
-            // Connection & Schema Tree
+    private var hasFilter: Bool { envFilter != nil || connectedOnly || sortByType || useRegex }
+
+    private var tree: some View {
+        ScrollViewReader { proxy in
             ScrollView {
-                LazyVStack(alignment: .leading, spacing: 2) {
-                    if !state.pinnedItems.isEmpty {
-                        PinnedSidebarSection(state: state)
-                            .padding(.bottom, 6)
+                LazyVStack(alignment: .leading, spacing: 0) {
+                    if !state.pinnedItems.isEmpty { PinnedSidebarSection(state: state) }
+
+                    let shown = filteredConnections
+                    ForEach(state.folderNames, id: \.self) { folder in
+                        let items = shown.filter { trimmedFolder($0) == folder }
+                        if !items.isEmpty || !isFiltering {
+                            folderRow(folder, count: items.count)
+                            if !state.collapsedFolders.contains(folder) || isFiltering {
+                                ForEach(items) { connection in
+                                    row(connection).padding(.leading, 12).id(connection.id)
+                                }
+                            }
+                        }
                     }
-                    if state.connections.isEmpty {
-                        VStack(alignment: .leading, spacing: 10) {
-                            Text("No Connections")
-                                .font(.system(size: 13, weight: .semibold))
-                            Text("Connect to PostgreSQL, MySQL, SQLite, SQL Server, ClickHouse, Oracle, Elasticsearch, Redis, or MongoDB — or drag-and-drop a CSV/JSON/SQLite file.")
-                                .font(.system(size: 11.5))
-                                .foregroundStyle(.secondary)
-                                .fixedSize(horizontal: false, vertical: true)
+                    ForEach(shown.filter { trimmedFolder($0).isEmpty }) { connection in
+                        row(connection).id(connection.id)
+                    }
 
-                            Button {
-                                Task { await state.createSamplePlayground() }
-                            } label: {
-                                Label("Create SQLite Playground", systemImage: "sparkles")
-                                    .frame(maxWidth: .infinity)
-                            }
-                            .buttonStyle(.glassProminent)
-                            .controlSize(.small)
-                        }
-                        .padding(14)
-                    } else {
-                        let unfoldered = filteredConnections.filter { ($0.folder ?? "").trimmingCharacters(in: .whitespaces).isEmpty }
-                        let folderNames = Array(Set(filteredConnections.compactMap {
-                            let f = ($0.folder ?? "").trimmingCharacters(in: .whitespaces)
-                            return f.isEmpty ? nil : f
-                        })).sorted()
-
-                        ForEach(folderNames, id: \.self) { folder in
-                            let collapsed = collapsedFolders.contains(folder)
-                            let items = filteredConnections.filter { ($0.folder ?? "").trimmingCharacters(in: .whitespaces) == folder }
-                            HStack(spacing: 5) {
-                                Image(systemName: collapsed ? "chevron.right" : "chevron.down")
-                                    .font(.system(size: 8.5, weight: .semibold))
-                                    .foregroundStyle(.tertiary)
-                                Image(systemName: "folder.fill")
-                                    .font(.system(size: 10.5))
-                                    .foregroundStyle(TawonTheme.accentBlue.opacity(0.85))
-                                Text(folder)
-                                    .font(.system(size: 11, weight: .semibold))
-                                    .foregroundStyle(.secondary)
-                                Spacer()
-                                Text("\(items.count)")
-                                    .font(.system(size: 10, design: .monospaced))
-                                    .foregroundStyle(.tertiary)
-                            }
-                            .padding(.horizontal, 8)
-                            .padding(.vertical, 4)
-                            .contentShape(Rectangle())
-                            .onTapGesture {
-                                if collapsed {
-                                    collapsedFolders.remove(folder)
-                                } else {
-                                    collapsedFolders.insert(folder)
-                                }
-                            }
-
-                            if !collapsed {
-                                ForEach(items) { conn in
-                                    GlassConnectionRow(
-                                        state: state,
-                                        conn: conn,
-                                        searchFilter: searchText,
-                                        useRegex: useRegex
-                                    )
-                                    .padding(.leading, 8)
-                                }
-                            }
-                        }
-
-                        ForEach(unfoldered) { conn in
-                            GlassConnectionRow(
-                                state: state,
-                                conn: conn,
-                                searchFilter: searchText,
-                                useRegex: useRegex
-                            )
-                        }
+                    if shown.isEmpty {
+                        Text(state.connections.isEmpty ? "No connections yet. Add one with the + button." : "No matching connections.")
+                            .font(.system(size: 12))
+                            .foregroundStyle(TawonTheme.mutedForeground)
+                            .padding(12)
                     }
                 }
-                .padding(.horizontal, 8)
-                .padding(.vertical, 2)
+                .padding(.leading, 6)
+                .padding(.bottom, 8)
             }
-
-            // Bottom Pinned Endpoint Capsule
-            HStack(spacing: 6) {
-                Image(systemName: "server.rack")
-                    .font(.system(size: 10.5))
-                    .foregroundStyle(.secondary)
-                Text(activeEndpointLabel)
-                    .font(.system(size: 11, design: .monospaced))
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-                    .truncationMode(.middle)
-                Spacer()
+            .onChange(of: state.sidebarScrollTarget) { _, target in
+                guard let target else { return }
+                state.sidebarScrollTarget = nil
+                withAnimation(.easeOut(duration: 0.15)) { proxy.scrollTo(target, anchor: .center) }
             }
-            .padding(.horizontal, 10)
-            .frame(height: 26)
-            .glassEffect(.clear, in: .capsule)
-            .padding(.horizontal, 10)
-            .padding(.bottom, 10)
         }
-        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: 14, style: .continuous)
-                .strokeBorder(Color.primary.opacity(0.1), lineWidth: 0.75)
-        )
+        .frame(maxHeight: .infinity)
     }
 
-    private var activeEndpointLabel: String {
-        let conn = state.connection(for: state.selectedConnectionID ?? state.activeTab?.connectionId) ?? state.connections.first
-        guard let conn else { return "Disconnected" }
-        if conn.engine == .sqlite {
-            return (conn.filePath as NSString?)?.lastPathComponent ?? "sqlite"
+    private func footer(_ endpoint: String) -> some View {
+        HStack(spacing: 6) {
+            Image(systemName: "server.rack").font(.system(size: 10))
+            Text(endpoint)
+                .font(.system(size: 11))
+                .monospacedDigit()
+                .lineLimit(1)
+                .truncationMode(.middle)
+                .textSelection(.enabled)
+            Spacer(minLength: 0)
         }
-        let host = conn.host ?? "127.0.0.1"
-        let port = conn.port ?? state.engineSpec(for: conn.engine)?.defaultPort ?? 0
+        .foregroundStyle(.secondary)
+        .padding(.leading, 14)
+        .frame(height: 32)
+    }
+
+    private func row(_ connection: ConnectionConfig) -> some View {
+        SidebarConnectionRow(state: state, conn: connection, searchFilter: searchText, useRegex: useRegex)
+    }
+
+    private func folderRow(_ folder: String, count: Int) -> some View {
+        SidebarRow(depth: 0, isExpanded: !state.collapsedFolders.contains(folder), icon: "folder", tint: TawonTheme.mutedForeground, title: folder) {
+            Text("\(count)").font(.system(size: 11)).monospacedDigit().foregroundStyle(TawonTheme.mutedForeground)
+        } action: {
+            if state.collapsedFolders.remove(folder) == nil { state.collapsedFolders.insert(folder) }
+        }
+        .contextMenu {
+            Button("Remove Group") {
+                for connection in state.connections where trimmedFolder(connection) == folder { state.move(connection, toFolder: nil) }
+                state.emptyFolders.removeAll { $0 == folder }
+            }
+            .disabled(count > 0)
+        }
+        .dropDestination(for: String.self) { ids, _ in
+            guard let connection = ids.first.flatMap({ state.connection(for: $0) }) else { return false }
+            state.move(connection, toFolder: folder)
+            return true
+        }
+    }
+
+    private var endpointLabel: String? {
+        guard let connection = state.connection(for: state.selectedConnectionID ?? state.activeTab?.connectionId) else { return nil }
+        if connection.engine == .sqlite { return (connection.filePath as NSString?)?.lastPathComponent ?? "sqlite" }
+        let host = connection.host ?? "127.0.0.1"
+        let port = connection.port ?? state.engineSpec(for: connection.engine)?.defaultPort ?? 0
         return port > 0 ? "\(host):\(port)" : host
     }
 
-    private func envFilterPill(label: String, tag: EnvironmentTag?) -> some View {
-        let active = envFilter == tag
-        return Button {
-            envFilter = tag
-        } label: {
-            Text(label)
-                .font(.system(size: 10, weight: active ? .semibold : .medium))
-                .foregroundStyle(active ? .primary : .secondary)
-                .padding(.horizontal, 8)
-                .padding(.vertical, 3)
-                .background(
-                    Capsule().fill(active ? Color.accentColor.opacity(0.24) : Color.primary.opacity(0.05))
-                )
-        }
-        .buttonStyle(.plain)
+    private var isFiltering: Bool { !searchText.isEmpty || envFilter != nil || connectedOnly }
+
+    private func trimmedFolder(_ connection: ConnectionConfig) -> String {
+        (connection.folder ?? "").trimmingCharacters(in: .whitespaces)
     }
 
     private var filteredConnections: [ConnectionConfig] {
-        let base = envFilter == nil ? state.connections : state.connections.filter { ($0.environment ?? .development) == envFilter }
         let needle = searchText.trimmingCharacters(in: .whitespaces)
-        guard !needle.isEmpty else { return base }
-        return base.filter { conn in
-            if matches(conn.name, pattern: needle)
-                || matches(conn.engine.rawValue, pattern: needle)
-                || matches(conn.folder ?? "", pattern: needle) {
-                return true
+        let shown = state.connections.filter { connection in
+            if let envFilter, (connection.environment ?? .development) != envFilter { return false }
+            if connectedOnly, !state.connectedIDs.contains(connection.id) { return false }
+            guard !needle.isEmpty else { return true }
+            if [connection.name, connection.engine.rawValue, connection.folder ?? ""].contains(where: { matches($0, needle) }) { return true }
+            return state.tablesByKey.contains { key, tables in
+                key.hasPrefix(connection.id + "|") && tables.contains { matches($0.name, needle) }
             }
-            for (key, tables) in state.tablesByKey where key.hasPrefix(conn.id + "|") {
-                if tables.contains(where: { matches($0.name, pattern: needle) }) {
-                    return true
-                }
-            }
-            return false
         }
+        return sortByType ? shown.sorted { ($0.engine.rawValue, $0.name) < ($1.engine.rawValue, $1.name) } : shown
     }
 
-    private func matches(_ text: String, pattern: String) -> Bool {
-        if useRegex {
-            return text.range(of: pattern, options: [.regularExpression, .caseInsensitive]) != nil
-        }
-        return text.localizedCaseInsensitiveContains(pattern)
+    private func matches(_ text: String, _ pattern: String) -> Bool {
+        useRegex ? text.range(of: pattern, options: [.regularExpression, .caseInsensitive]) != nil : text.localizedCaseInsensitiveContains(pattern)
     }
 }
 
-private struct GlassConnectionRow: View {
+/// 28pt tree row. `isExpanded` nil means a leaf.
+private struct SidebarRow<Trailing: View>: View {
+    let depth: Int
+    var isExpanded: Bool?
+    let icon: String
+    var tint: Color = TawonTheme.mutedForeground
+    let title: String
+    var isSelected = false
+    var isDimmed = false
+    @ViewBuilder let trailing: Trailing
+    let action: () -> Void
+    @LocalState private var isHovered = false
+
+    var body: some View {
+        HStack(spacing: 5) {
+            Image(systemName: isExpanded == true ? "chevron.down" : "chevron.right")
+                .font(.system(size: 8.5, weight: .semibold))
+                .foregroundStyle(TawonTheme.mutedForeground)
+                .frame(width: 12)
+                .opacity(isExpanded == nil ? 0 : 1)
+            Image(systemName: icon)
+                .font(.system(size: 12))
+                .foregroundStyle(tint)
+                .frame(width: 16)
+            Text(title)
+                .font(.system(size: 13))
+                .foregroundStyle(TawonTheme.foreground.opacity(isDimmed ? 0.75 : 1))
+                .lineLimit(1)
+                .truncationMode(.tail)
+            Spacer(minLength: 4)
+            trailing
+        }
+        .padding(.leading, 4 + CGFloat(depth) * 14)
+        .padding(.trailing, 8)
+        .frame(height: 28)
+        .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(isSelected || isHovered ? TawonTheme.accentFill.opacity(isSelected ? 1 : 0.5) : .clear))
+        .contentShape(Rectangle())
+        .onHover { isHovered = $0 }
+        .onTapGesture(perform: action)
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(isSelected ? [.isButton, .isSelected] : .isButton)
+        .accessibilityAction { action() }
+    }
+}
+
+extension AppState {
+    /// Clicking the tree moves keyboard focus out of the editor, so shared shortcuts act on the sidebar.
+    fileprivate func focusSidebar() {
+        NSApp.keyWindow?.makeFirstResponder(nil)
+        focusArea = .sidebar
+    }
+
+    fileprivate func toggleNode(_ id: String) -> Bool {
+        if expandedNodes.remove(id) != nil { return false }
+        expandedNodes.insert(id)
+        return true
+    }
+}
+
+private struct SidebarConnectionRow: View {
     @Bindable var state: AppState
     let conn: ConnectionConfig
     let searchFilter: String
     let useRegex: Bool
-    @LocalState private var isExpanded: Bool = false
-    @LocalState private var isHovered: Bool = false
 
     private var isConnected: Bool { state.connectedIDs.contains(conn.id) }
-    private var isSelected: Bool { state.selectedConnectionID == conn.id }
+    private var isSelected: Bool { state.selectedConnectionID == conn.id && state.selectedTable == nil }
+    private var isExpanded: Bool { state.expandedNodes.contains(conn.id) }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 1) {
-            HStack(spacing: 6) {
-                Button {
-                    toggleExpand()
-                } label: {
-                    Image(systemName: isExpanded ? "chevron.down" : "chevron.right")
-                        .font(.system(size: 9.5, weight: .semibold))
-                        .foregroundStyle(.tertiary)
-                        .frame(width: 14, height: 18)
-                }
-                .buttonStyle(.plain)
-
-                ZStack(alignment: .bottomTrailing) {
-                    Image(systemName: conn.engine.symbolName)
-                        .font(.system(size: 12.5))
-                        .foregroundStyle(TawonTheme.engineTint(for: conn.engine))
-                        .frame(width: 16)
-                    if isConnected {
-                        Circle()
-                            .fill(TawonTheme.runGreen)
-                            .frame(width: 6, height: 6)
-                            .offset(x: 2, y: 2)
+        VStack(alignment: .leading, spacing: 0) {
+            SidebarRow(
+                depth: 0, isExpanded: isExpanded, icon: conn.engine.symbolName,
+                tint: TawonTheme.engineTint(for: conn.engine).opacity(isConnected ? 1 : 0.55),
+                title: conn.name, isSelected: isSelected, isDimmed: !isConnected
+            ) {
+                HStack(spacing: 6) {
+                    if conn.readOnly == true {
+                        Label("Read-only", systemImage: "lock")
+                            .labelStyle(.titleAndIcon)
+                            .font(.system(size: 11))
+                            .foregroundStyle(TawonTheme.mutedForeground)
+                            .fixedSize()
+                    } else if conn.environment == .production {
+                        Image(systemName: "exclamationmark.triangle")
+                            .font(.system(size: 11))
+                            .foregroundStyle(TawonTheme.warningAmber)
+                            .help("Writable production connection")
                     }
+                    if isConnected { Circle().fill(TawonTheme.runGreen).frame(width: 6, height: 6) }
                 }
-
-                Text(conn.name)
-                    .font(.system(size: 12, weight: isSelected ? .semibold : .regular))
-                    .foregroundStyle(.primary)
-                    .lineLimit(1)
-                    .truncationMode(.tail)
-
-                Spacer(minLength: 4)
-
-                if conn.readOnly == true {
-                    HStack(spacing: 3) {
-                        Image(systemName: "lock.fill")
-                            .font(.system(size: 8.5))
-                        Text("Read-only")
-                            .font(.system(size: 9.5, weight: .medium))
-                    }
-                    .foregroundStyle(.secondary)
-                    .padding(.horizontal, 6)
-                    .padding(.vertical, 2)
-                    .background(Capsule().fill(Color.primary.opacity(0.06)))
-                } else if conn.environment == .production {
-                    Image(systemName: "exclamationmark.triangle.fill")
-                        .font(.system(size: 11))
-                        .foregroundStyle(TawonTheme.warningAmber)
-                        .help("Writable Production Connection")
-                }
-            }
-            .padding(.horizontal, 8)
-            .frame(height: 28)
-            .background(
-                RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .fill(isSelected ? Color.accentColor.opacity(0.22) : (isHovered ? Color.primary.opacity(0.06) : Color.clear))
-            )
-            .contentShape(Rectangle())
-            .onHover { isHovered = $0 }
-            .onTapGesture {
+            } action: {
+                state.focusSidebar()
                 state.selectedConnectionID = conn.id
-            }
-            .onTapGesture(count: 2) {
-                state.selectedConnectionID = conn.id
+                state.selectedTable = nil
                 toggleExpand()
             }
+            .draggable(conn.id)
             .contextMenu {
                 if conn.engine == .redis {
                     Button("Open Redis Key Browser") {
@@ -376,12 +366,12 @@ private struct GlassConnectionRow: View {
                 }
                 Divider()
                 if isConnected {
-                    Button("New Query Console") { state.openNewQueryTab(connection: conn) }
+                    Button("New Query") { state.openNewQueryTab(connection: conn) }
                     Button("Refresh Databases") { Task { await state.loadDatabases(for: conn) } }
                     Button("Disconnect") { Task { await state.disconnect(conn) } }
                 } else {
                     Button("Connect") {
-                        isExpanded = true
+                        state.expandedNodes.insert(conn.id)
                         Task { await state.connect(conn) }
                     }
                 }
@@ -391,6 +381,13 @@ private struct GlassConnectionRow: View {
                     }
                 }
                 Divider()
+                Menu("Move to Group") {
+                    Button("No Group") { state.move(conn, toFolder: nil) }
+                    Divider()
+                    ForEach(state.folderNames, id: \.self) { folder in
+                        Button(folder) { state.move(conn, toFolder: folder) }
+                    }
+                }
                 Button("Edit Connection…") {
                     state.editingConnection = conn
                     state.showConnectionSheet = true
@@ -403,20 +400,20 @@ private struct GlassConnectionRow: View {
             if isExpanded {
                 let dbs = state.databasesByConn[conn.id] ?? []
                 if !isConnected {
-                    Text("Connecting…")
-                        .font(.system(size: 11))
-                        .foregroundStyle(.secondary)
-                        .padding(.leading, 32)
-                        .padding(.vertical, 4)
+                    Text(state.connectingIDs.contains(conn.id) ? "Connecting…" : "Not connected")
+                        .font(.system(size: 12))
+                        .foregroundStyle(TawonTheme.mutedForeground)
+                        .padding(.leading, 38)
+                        .frame(height: 26)
                 } else if dbs.isEmpty {
                     Text("No databases")
-                        .font(.system(size: 11))
-                        .foregroundStyle(.secondary)
-                        .padding(.leading, 32)
-                        .padding(.vertical, 4)
+                        .font(.system(size: 12))
+                        .foregroundStyle(TawonTheme.mutedForeground)
+                        .padding(.leading, 38)
+                        .frame(height: 26)
                 } else {
                     ForEach(dbs) { db in
-                        GlassDatabaseRow(state: state, conn: conn, db: db, searchFilter: searchFilter, useRegex: useRegex)
+                        SidebarDatabaseRow(state: state, conn: conn, db: db, searchFilter: searchFilter, useRegex: useRegex)
                     }
                 }
             }
@@ -424,54 +421,34 @@ private struct GlassConnectionRow: View {
     }
 
     private func toggleExpand() {
-        isExpanded.toggle()
-        if isExpanded && !isConnected {
+        if state.toggleNode(conn.id), !isConnected {
             Task { await state.connect(conn) }
         }
     }
 }
 
-private struct GlassDatabaseRow: View {
+private struct SidebarDatabaseRow: View {
     @Bindable var state: AppState
     let conn: ConnectionConfig
     let db: DatabaseInfo
     let searchFilter: String
     let useRegex: Bool
-    @LocalState private var isExpanded: Bool = false
-    @LocalState private var isHovered: Bool = false
+
+    private var nodeID: String { "\(conn.id)|\(db.name)" }
+    private var isExpanded: Bool { state.expandedNodes.contains(nodeID) }
 
     private var supportsSchemas: Bool {
         state.engineSpec(for: conn.engine)?.capabilities.schemas ?? false
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 1) {
-            HStack(spacing: 6) {
-                Image(systemName: isExpanded ? "chevron.down" : "chevron.right")
-                    .font(.system(size: 8.5, weight: .semibold))
-                    .foregroundStyle(.tertiary)
-                    .frame(width: 10)
-                Image(systemName: "cylinder")
-                    .font(.system(size: 11))
-                    .foregroundStyle(TawonTheme.warningAmber)
-                Text(db.name)
-                    .font(.system(size: 11.5))
-                    .foregroundStyle(.primary.opacity(0.88))
-                    .lineLimit(1)
-                Spacer()
-            }
-            .padding(.leading, 22)
-            .padding(.trailing, 8)
-            .frame(height: 24)
-            .background(
-                RoundedRectangle(cornerRadius: 6, style: .continuous)
-                    .fill(isHovered ? Color.primary.opacity(0.06) : Color.clear)
-            )
-            .contentShape(Rectangle())
-            .onHover { isHovered = $0 }
-            .onTapGesture {
-                isExpanded.toggle()
-                if isExpanded {
+        VStack(alignment: .leading, spacing: 0) {
+            SidebarRow(depth: 1, isExpanded: isExpanded, icon: "cylinder", tint: TawonTheme.amber, title: db.name) {
+            } action: {
+                state.focusSidebar()
+                state.selectedConnectionID = conn.id
+                state.selectedTable = nil
+                if state.toggleNode(nodeID) {
                     Task {
                         if supportsSchemas {
                             await state.loadSchemas(connectionId: conn.id, database: db.name)
@@ -482,7 +459,7 @@ private struct GlassDatabaseRow: View {
                 }
             }
             .contextMenu {
-                Button("New Console on \(db.name)") {
+                Button("New Query") {
                     state.openNewQueryTab(connection: conn, database: db.name)
                 }
                 Button("Open ER Diagram") {
@@ -533,16 +510,16 @@ private struct GlassDatabaseRow: View {
                 if supportsSchemas {
                     let schemas = state.schemasByKey["\(conn.id)|\(db.name)"] ?? []
                     ForEach(schemas) { sc in
-                        GlassSchemaRow(state: state, conn: conn, dbName: db.name, schema: sc, searchFilter: searchFilter, useRegex: useRegex)
+                        SidebarSchemaRow(state: state, conn: conn, dbName: db.name, schema: sc, searchFilter: searchFilter, useRegex: useRegex)
                     }
                 } else {
                     let tables = filterTables(state.tablesByKey["\(conn.id)|\(db.name)|"] ?? [])
                     ForEach(tables) { tbl in
-                        GlassTableRow(state: state, conn: conn, dbName: db.name, schemaName: "", table: tbl, indent: 38)
+                        SidebarTableRow(state: state, conn: conn, dbName: db.name, schemaName: "", table: tbl, depth: 2)
                     }
                     let objs = state.objectsByKey["\(conn.id)|\(db.name)|"] ?? []
                     if !objs.isEmpty {
-                        GlassObjectsGroupRow(state: state, conn: conn, dbName: db.name, objects: objs, indent: 38)
+                        SidebarObjectsGroupRow(state: state, conn: conn, dbName: db.name, objects: objs, depth: 2)
                     }
                 }
             }
@@ -561,48 +538,33 @@ private struct GlassDatabaseRow: View {
     }
 }
 
-private struct GlassSchemaRow: View {
+private struct SidebarSchemaRow: View {
     @Bindable var state: AppState
     let conn: ConnectionConfig
     let dbName: String
     let schema: SchemaInfo
     let searchFilter: String
     let useRegex: Bool
-    @LocalState private var isExpanded: Bool = false
-    @LocalState private var isHovered: Bool = false
+
+    private var nodeID: String { "\(conn.id)|\(dbName)|\(schema.name)" }
+    private var isExpanded: Bool { state.expandedNodes.contains(nodeID) }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 1) {
-            HStack(spacing: 6) {
-                Image(systemName: isExpanded ? "chevron.down" : "chevron.right")
-                    .font(.system(size: 8.5, weight: .semibold))
-                    .foregroundStyle(.tertiary)
-                    .frame(width: 10)
-                Image(systemName: "folder")
-                    .font(.system(size: 11))
-                    .foregroundStyle(.secondary)
-                Text(schema.name)
-                    .font(.system(size: 11.5))
-                    .foregroundStyle(.primary.opacity(0.85))
-                    .lineLimit(1)
-                Spacer()
-            }
-            .padding(.leading, 34)
-            .padding(.trailing, 8)
-            .frame(height: 23)
-            .background(
-                RoundedRectangle(cornerRadius: 6, style: .continuous)
-                    .fill(isHovered ? Color.primary.opacity(0.06) : Color.clear)
-            )
-            .contentShape(Rectangle())
-            .onHover { isHovered = $0 }
-            .onTapGesture {
-                isExpanded.toggle()
-                if isExpanded {
+        VStack(alignment: .leading, spacing: 0) {
+            SidebarRow(depth: 2, isExpanded: isExpanded, icon: "square.stack.3d.up", title: schema.name) {
+            } action: {
+                state.focusSidebar()
+                state.selectedConnectionID = conn.id
+                state.selectedTable = nil
+                if state.toggleNode(nodeID) {
                     Task { await state.loadTables(connectionId: conn.id, database: dbName, schema: schema.name) }
                 }
             }
             .contextMenu {
+                Button("New Query") {
+                    let tab = state.openNewQueryTab(connection: conn, database: dbName)
+                    tab.schema = schema.name
+                }
                 Button("Open ER Diagram for \(schema.name)") {
                     Task { await state.openERDiagramTab(connectionId: conn.id, database: dbName, schema: schema.name) }
                 }
@@ -620,72 +582,44 @@ private struct GlassSchemaRow: View {
                         : $0.name.localizedCaseInsensitiveContains(needle)
                 }
                 ForEach(tables) { tbl in
-                    GlassTableRow(state: state, conn: conn, dbName: dbName, schemaName: schema.name, table: tbl, indent: 50)
+                    SidebarTableRow(state: state, conn: conn, dbName: dbName, schemaName: schema.name, table: tbl, depth: 3)
+                }
+                let objects = state.objectsByKey[nodeID] ?? []
+                if !objects.isEmpty {
+                    SidebarObjectsGroupRow(state: state, conn: conn, dbName: dbName, objects: objects, depth: 3)
                 }
             }
         }
     }
 }
 
-private struct GlassTableRow: View {
+private struct SidebarTableRow: View {
     @Bindable var state: AppState
     let conn: ConnectionConfig
     let dbName: String
     let schemaName: String
     let table: TableInfo
-    let indent: CGFloat
-    @LocalState private var isHovered: Bool = false
+    let depth: Int
+
+    private var ref: TableRef { TableRef(connectionId: conn.id, database: dbName, schema: schemaName, table: table.name) }
 
     var body: some View {
-        HStack(spacing: 6) {
-            Image(systemName: iconName)
-                .font(.system(size: 10.5))
-                .foregroundStyle(TawonTheme.runGreen)
-            Text(table.name)
-                .font(.system(size: 11.5))
-                .foregroundStyle(.primary)
-                .lineLimit(1)
-            Spacer()
-            if let est = table.estimatedRows, est >= 0 {
-                Text("\(est)")
-                    .font(.system(size: 10, design: .monospaced))
-                    .foregroundStyle(.tertiary)
+        SidebarRow(depth: depth, icon: iconName, tint: TawonTheme.mutedForeground, title: table.name, isSelected: state.selectedTable == ref) {
+            if let rows = table.estimatedRows, rows >= 0 {
+                Text(rows, format: .number.notation(.compactName))
+                    .font(.system(size: 11))
+                    .monospacedDigit()
+                    .foregroundStyle(TawonTheme.mutedForeground)
             }
+        } action: {
+            state.focusSidebar()
+            state.selectedConnectionID = conn.id
+            state.selectedTable = ref
+            open()
         }
-        .padding(.leading, indent)
-        .padding(.trailing, 10)
-        .frame(height: 23)
-        .background(
-            RoundedRectangle(cornerRadius: 6, style: .continuous)
-                .fill(isHovered ? Color.primary.opacity(0.08) : Color.clear)
-        )
-        .contentShape(Rectangle())
-        .onHover { isHovered = $0 }
-        .onTapGesture(count: 2) {
-            Task {
-                if conn.engine == .mongodb {
-                    await state.openMongoBrowserTab(connection: conn, database: dbName, collection: table.name)
-                } else {
-                    await state.openTableDataTab(
-                        connectionId: conn.id,
-                        database: dbName,
-                        schema: schemaName,
-                        table: table.name
-                    )
-                }
-            }
-        }
+        .id("\(conn.id)|\(dbName)|\(schemaName)|\(table.name)")
         .contextMenu {
-            Button("Open Table Data") {
-                Task {
-                    await state.openTableDataTab(
-                        connectionId: conn.id,
-                        database: dbName,
-                        schema: schemaName,
-                        table: table.name
-                    )
-                }
-            }
+            Button("Open Data") { open() }
             Button("Open in Visual Query Builder") {
                 Task {
                     await state.openQueryBuilderTab(
@@ -696,7 +630,7 @@ private struct GlassTableRow: View {
                     )
                 }
             }
-            Button("Inspect Structure / DDL") {
+            Button("Edit Structure") {
                 Task {
                     await state.openTableStructureTab(
                         connectionId: conn.id,
@@ -706,7 +640,7 @@ private struct GlassTableRow: View {
                     )
                 }
             }
-            Button("New SELECT Console") {
+            Button("New Query") {
                 let tab = state.openNewQueryTab(connection: conn, database: dbName)
                 tab.schema = schemaName.isEmpty ? nil : schemaName
                 let qualified = schemaName.isEmpty ? table.name : "\(schemaName).\(table.name)"
@@ -773,6 +707,16 @@ private struct GlassTableRow: View {
         }
     }
 
+    private func open() {
+        Task {
+            if conn.engine == .mongodb {
+                await state.openMongoBrowserTab(connection: conn, database: dbName, collection: table.name)
+            } else {
+                await state.openTableDataTab(connectionId: conn.id, database: dbName, schema: schemaName, table: table.name)
+            }
+        }
+    }
+
     private var iconName: String {
         switch table.tableType.uppercased() {
         case "VIEW", "MATERIALIZED VIEW": return "eye"
@@ -783,12 +727,12 @@ private struct GlassTableRow: View {
     }
 }
 
-private struct GlassObjectsGroupRow: View {
+private struct SidebarObjectsGroupRow: View {
     @Bindable var state: AppState
     let conn: ConnectionConfig
     let dbName: String
     let objects: [DatabaseObject]
-    let indent: CGFloat
+    let depth: Int
     @LocalState private var isExpanded: Bool = false
     @LocalState private var expandedGroups: Set<String> = ["VIEW", "TRIGGER", "FUNCTION", "PROCEDURE"]
 
@@ -798,64 +742,26 @@ private struct GlassObjectsGroupRow: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 1) {
-            HStack(spacing: 5) {
-                Image(systemName: isExpanded ? "chevron.down" : "chevron.right")
-                    .font(.system(size: 8.5, weight: .semibold))
-                    .foregroundStyle(.tertiary)
-                    .frame(width: 10)
-                Image(systemName: "square.stack.3d.up")
-                    .font(.system(size: 10.5))
-                    .foregroundStyle(TawonTheme.explainCyan)
-                Text("Objects (\(objects.count))")
-                    .font(.system(size: 11, weight: .medium))
-                    .foregroundStyle(.secondary)
-                Spacer()
+        VStack(alignment: .leading, spacing: 0) {
+            SidebarRow(depth: depth, isExpanded: isExpanded, icon: "shippingbox", title: "Objects") {
+                Text("\(objects.count)").font(.system(size: 11)).monospacedDigit().foregroundStyle(TawonTheme.mutedForeground)
+            } action: {
+                isExpanded.toggle()
             }
-            .padding(.leading, indent)
-            .frame(height: 22)
-            .contentShape(Rectangle())
-            .onTapGesture { isExpanded.toggle() }
 
             if isExpanded {
                 ForEach(groupedObjects, id: \.type) { group in
                     let open = expandedGroups.contains(group.type)
-                    HStack(spacing: 5) {
-                        Image(systemName: open ? "chevron.down" : "chevron.right")
-                            .font(.system(size: 8, weight: .semibold))
-                            .foregroundStyle(.tertiary)
-                            .frame(width: 9)
-                        Image(systemName: objectIcon(group.type))
-                            .font(.system(size: 10))
-                            .foregroundStyle(TawonTheme.accentBlue.opacity(0.85))
-                        Text("\(group.type.capitalized)s (\(group.items.count))")
-                            .font(.system(size: 10.5, weight: .medium))
-                            .foregroundStyle(.secondary)
-                        Spacer()
-                    }
-                    .padding(.leading, indent + 12)
-                    .frame(height: 20)
-                    .contentShape(Rectangle())
-                    .onTapGesture {
+                    SidebarRow(depth: depth + 1, isExpanded: open, icon: objectIcon(group.type), title: "\(group.type.capitalized)s") {
+                        Text("\(group.items.count)").font(.system(size: 11)).monospacedDigit().foregroundStyle(TawonTheme.mutedForeground)
+                    } action: {
                         if open { expandedGroups.remove(group.type) } else { expandedGroups.insert(group.type) }
                     }
 
                     if open {
                         ForEach(group.items) { obj in
-                            HStack(spacing: 5) {
-                                Image(systemName: objectIcon(obj.objectType))
-                                    .font(.system(size: 10))
-                                    .foregroundStyle(.secondary)
-                                Text(obj.name)
-                                    .font(.system(size: 11))
-                                    .lineLimit(1)
-                                Spacer()
-                            }
-                            .padding(.leading, indent + 26)
-                            .padding(.trailing, 10)
-                            .frame(height: 21)
-                            .contentShape(Rectangle())
-                            .onTapGesture(count: 2) {
+                            SidebarRow(depth: depth + 2, icon: objectIcon(obj.objectType), title: obj.name) {
+                            } action: {
                                 openObjectSource(obj)
                             }
                             .contextMenu {
@@ -903,48 +809,19 @@ private struct PinnedSidebarSection: View {
     @LocalState private var isExpanded: Bool = true
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 2) {
-            HStack(spacing: 5) {
-                Image(systemName: isExpanded ? "chevron.down" : "chevron.right")
-                    .font(.system(size: 8.5, weight: .semibold))
-                    .foregroundStyle(.tertiary)
-                Image(systemName: "pin.fill")
-                    .font(.system(size: 9.5))
-                    .foregroundStyle(TawonTheme.warningAmber)
-                Text("PINNED")
-                    .font(.system(size: 10, weight: .bold))
-                    .foregroundStyle(.secondary)
-                Spacer()
-                Text("\(state.pinnedItems.count)")
-                    .font(.system(size: 10, design: .monospaced))
-                    .foregroundStyle(.tertiary)
+        VStack(alignment: .leading, spacing: 0) {
+            SidebarRow(depth: 0, isExpanded: isExpanded, icon: "pin", title: "Pinned") {
+                Text("\(state.pinnedItems.count)").font(.system(size: 11)).monospacedDigit().foregroundStyle(TawonTheme.mutedForeground)
+            } action: {
+                isExpanded.toggle()
             }
-            .padding(.horizontal, 8)
-            .padding(.vertical, 3)
-            .contentShape(Rectangle())
-            .onTapGesture { isExpanded.toggle() }
 
             if isExpanded {
                 ForEach(state.pinnedItems) { item in
                     let connName = state.connection(for: item.connectionId)?.name ?? "Connection"
-                    HStack(spacing: 6) {
-                        Image(systemName: item.kind.lowercased().contains("view") ? "eye" : "tablecells")
-                            .font(.system(size: 10.5))
-                            .foregroundStyle(TawonTheme.warningAmber)
-                        Text(item.name)
-                            .font(.system(size: 11.5, weight: .medium))
-                            .lineLimit(1)
-                        Spacer()
-                        Text(connName)
-                            .font(.system(size: 9.5))
-                            .foregroundStyle(.tertiary)
-                            .lineLimit(1)
-                    }
-                    .padding(.horizontal, 12)
-                    .frame(height: 23)
-                    .background(Color.primary.opacity(0.03), in: RoundedRectangle(cornerRadius: 6))
-                    .contentShape(Rectangle())
-                    .onTapGesture(count: 2) {
+                    SidebarRow(depth: 1, icon: item.kind.lowercased().contains("view") ? "eye" : "tablecells", title: item.name) {
+                        Text(connName).font(.system(size: 11)).foregroundStyle(TawonTheme.mutedForeground).lineLimit(1)
+                    } action: {
                         Task {
                             await state.openTableDataTab(
                                 connectionId: item.connectionId,
@@ -979,8 +856,7 @@ private struct PinnedSidebarSection: View {
                     }
                 }
             }
-            Divider()
-                .padding(.top, 4)
+            HairlineDivider().padding(.vertical, 4)
         }
     }
 }

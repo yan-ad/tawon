@@ -121,7 +121,7 @@ public struct VisualQueryBuilderView: View {
                 }
                 .padding(.horizontal, 12)
                 .frame(height: 28)
-                .glassEffect(.regular, in: .capsule)
+                .flatSurface()
 
                 Toggle("DISTINCT", isOn: $distinct)
                     .toggleStyle(.checkbox)
@@ -140,11 +140,11 @@ public struct VisualQueryBuilderView: View {
                 }
                 .padding(.horizontal, 10)
                 .frame(height: 28)
-                .glassEffect(.regular, in: .capsule)
+                .flatSurface()
 
                 Spacer()
 
-                GlassEffectContainer(spacing: 6) {
+                Group {
                     HStack(spacing: 6) {
                         Button {
                             Task { await runPreview() }
@@ -162,7 +162,7 @@ public struct VisualQueryBuilderView: View {
                             .frame(height: 28)
                         }
                         .buttonStyle(.plain)
-                        .glassEffect(.regular.tint(TawonTheme.runGreen.opacity(0.2)).interactive(), in: .capsule)
+                        .flatSurface(TawonTheme.runGreen.opacity(0.2))
                         .disabled(generatedSQL.isEmpty || isRunning)
 
                         Button {
@@ -174,7 +174,7 @@ public struct VisualQueryBuilderView: View {
                                 .frame(height: 28)
                         }
                         .buttonStyle(.plain)
-                        .glassEffect(.regular.interactive(), in: .capsule)
+                        .flatSurface()
                         .disabled(generatedSQL.isEmpty)
                     }
                 }
@@ -189,7 +189,7 @@ public struct VisualQueryBuilderView: View {
                 }
                 .padding(.horizontal, 12)
                 .padding(.vertical, 6)
-                .glassEffect(.regular.tint(TawonTheme.prodRed.opacity(0.2)), in: RoundedRectangle(cornerRadius: 10))
+                .flatSurface(TawonTheme.prodRed.opacity(0.2))
             }
 
             VSplitView {
@@ -354,7 +354,7 @@ public struct VisualQueryBuilderView: View {
                                             Task { await rebuildSQL() }
                                         }
                                     }
-                                    .buttonStyle(.glass)
+                                    .buttonStyle(.bordered)
                                     .controlSize(.mini)
                                     .disabled(allActiveColumns.isEmpty)
                                 }
@@ -440,7 +440,7 @@ public struct VisualQueryBuilderView: View {
                                             Task { await rebuildSQL() }
                                         }
                                     }
-                                    .buttonStyle(.glass)
+                                    .buttonStyle(.bordered)
                                     .controlSize(.mini)
                                     .disabled(allActiveColumns.isEmpty)
                                 }
@@ -532,9 +532,9 @@ public struct VisualQueryBuilderView: View {
                     .frame(minHeight: 160)
                 }
             }
-            .background(TawonTheme.canvasBg, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+            .background(TawonTheme.canvasBg, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
             .overlay(
-                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                RoundedRectangle(cornerRadius: 6, style: .continuous)
                     .strokeBorder(TawonTheme.cardStroke, lineWidth: 0.75)
             )
         }

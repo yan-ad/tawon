@@ -66,7 +66,7 @@ public struct CommandPaletteView: View {
 
     private var filteredItems: [PaletteItem] {
         var all: [PaletteItem] = [
-            PaletteItem(id: "act.newConsole", title: "New Query Console", subtitle: "Open a new SQL tab (⌘N)", icon: "terminal") {
+            PaletteItem(id: "act.newConsole", title: "New Query Console", subtitle: "Open a new SQL tab (⌘T)", icon: "terminal") {
                 state.openNewQueryTab()
             },
             PaletteItem(id: "act.newConn", title: "New Database Connection", subtitle: "PostgreSQL, MySQL, SQLite, SQL Server, ClickHouse, Redis, MongoDB", icon: "plus.circle") {
@@ -77,7 +77,7 @@ public struct CommandPaletteView: View {
                 state.showSchemaDiffSheet = true
             },
             PaletteItem(id: "act.snippets", title: "Saved SQL Snippets", subtitle: "Browse and insert saved queries", icon: "bookmark") {
-                state.showSnippetsDrawer = true
+                state.rightPanel = .sqlLibrary
             },
             PaletteItem(id: "act.playground", title: "Create SQLite Playground", subtitle: "Spin up a seeded local SQLite sample database", icon: "sparkles") {
                 Task { await state.createSamplePlayground() }

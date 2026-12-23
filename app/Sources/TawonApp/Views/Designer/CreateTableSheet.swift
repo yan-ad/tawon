@@ -52,7 +52,7 @@ public struct CreateTableSheet: View {
                 }
                 Spacer()
                 Button("Cancel") { onDone() }
-                    .buttonStyle(.glass)
+                    .buttonStyle(.bordered)
                     .keyboardShortcut(.cancelAction)
             }
             .padding(14)
@@ -69,7 +69,7 @@ public struct CreateTableSheet: View {
                     Button("+ Add Column") {
                         columns.append(DraftColumn(name: "col_\(columns.count + 1)", dataType: "TEXT", primaryKey: false, nullable: true, defaultValue: ""))
                     }
-                    .buttonStyle(.glass)
+                    .buttonStyle(.bordered)
                     .controlSize(.small)
                 }
 
@@ -142,7 +142,7 @@ public struct CreateTableSheet: View {
                 Button("Preview DDL") {
                     Task { await submit(dryRun: true) }
                 }
-                .buttonStyle(.glass)
+                .buttonStyle(.bordered)
                 .disabled(isBusy || tableName.trimmingCharacters(in: .whitespaces).isEmpty)
 
                 Spacer()
@@ -156,7 +156,7 @@ public struct CreateTableSheet: View {
                         Label("Create Table", systemImage: "checkmark.circle.fill")
                     }
                 }
-                .buttonStyle(.glassProminent)
+                .buttonStyle(.borderedProminent)
                 .disabled(isBusy || tableName.trimmingCharacters(in: .whitespaces).isEmpty || columns.isEmpty)
             }
             .padding(14)

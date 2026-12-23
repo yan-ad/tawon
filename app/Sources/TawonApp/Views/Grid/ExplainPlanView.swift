@@ -99,7 +99,7 @@ private struct ExplainNodeRow: View {
             }
             .padding(.horizontal, 10)
             .padding(.vertical, 7)
-            .glassEffect(.regular, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+            .flatSurface()
             .padding(.leading, CGFloat(depth * 22))
 
             if let children = node.children {

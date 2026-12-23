@@ -24,10 +24,10 @@ public struct WorkspaceSettingsSheet: View {
                 Button("Reset Defaults") {
                     draft = .default
                 }
-                .buttonStyle(.glass)
+                .buttonStyle(.bordered)
                 .controlSize(.small)
                 Button("Close") { dismiss() }
-                    .buttonStyle(.glass)
+                    .buttonStyle(.bordered)
                     .keyboardShortcut(.cancelAction)
             }
             .padding(14)
@@ -115,7 +115,7 @@ public struct WorkspaceSettingsSheet: View {
                         Text("Save Preferences")
                     }
                 }
-                .buttonStyle(.glassProminent)
+                .buttonStyle(.borderedProminent)
                 .keyboardShortcut(.defaultAction)
                 .disabled(isSaving)
             }

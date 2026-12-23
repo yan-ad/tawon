@@ -32,7 +32,7 @@ public struct FieldLineageSheet: View {
                 Spacer()
                 if selectedKey != nil {
                     Button("Clear Selection") { selectedKey = nil }
-                        .buttonStyle(.glass)
+                        .buttonStyle(.bordered)
                         .controlSize(.small)
                 }
                 Button {
@@ -44,12 +44,12 @@ public struct FieldLineageSheet: View {
                         Label("Analyze SQL", systemImage: "play.fill")
                     }
                 }
-                .buttonStyle(.glassProminent)
+                .buttonStyle(.borderedProminent)
                 .controlSize(.small)
                 .disabled(isAnalyzing || sqlInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
 
                 Button("Close") { dismiss() }
-                    .buttonStyle(.glass)
+                    .buttonStyle(.bordered)
                     .controlSize(.small)
                     .keyboardShortcut(.cancelAction)
             }
@@ -188,7 +188,7 @@ public struct FieldLineageSheet: View {
                     .padding(.vertical, 4)
                 }
                 .frame(width: 235)
-                .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                .background(TawonTheme.muted.opacity(0.4), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
                 .overlay(
                     RoundedRectangle(cornerRadius: 10, style: .continuous)
                         .strokeBorder(tint.opacity(0.35), lineWidth: 1)

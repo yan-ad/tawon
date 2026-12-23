@@ -77,7 +77,7 @@ public struct ServerMonitorView: View {
                 }
                 .padding(.horizontal, 12)
                 .frame(height: 28)
-                .glassEffect(.regular, in: .capsule)
+                .flatSurface()
 
                 HStack(spacing: 6) {
                     Image(systemName: "magnifyingglass")
@@ -90,11 +90,11 @@ public struct ServerMonitorView: View {
                 .padding(.horizontal, 10)
                 .frame(maxWidth: 260)
                 .frame(height: 28)
-                .glassEffect(.regular, in: .capsule)
+                .flatSurface()
 
                 Spacer()
 
-                GlassEffectContainer(spacing: 6) {
+                Group {
                     HStack(spacing: 6) {
                         Menu {
                             Button("Integrity / Health Check") {
@@ -127,7 +127,7 @@ public struct ServerMonitorView: View {
                         .buttonStyle(.plain)
                         .menuIndicator(.hidden)
                         .fixedSize()
-                        .glassEffect(.regular.interactive(), in: .capsule)
+                        .flatSurface()
 
                         Menu {
                             ForEach(RefreshInterval.allCases) { interval in
@@ -159,7 +159,7 @@ public struct ServerMonitorView: View {
                         .buttonStyle(.plain)
                         .menuIndicator(.hidden)
                         .fixedSize()
-                        .glassEffect(.regular.interactive(), in: .capsule)
+                        .flatSurface()
 
                         Button {
                             Task { await refresh() }
@@ -175,7 +175,7 @@ public struct ServerMonitorView: View {
                             .frame(width: 28, height: 28)
                         }
                         .buttonStyle(.plain)
-                        .glassEffect(.regular.interactive(), in: .circle)
+                        .flatSurface()
                         .help("Refresh Now")
                     }
                 }
@@ -196,7 +196,7 @@ public struct ServerMonitorView: View {
                 }
                 .padding(.horizontal, 12)
                 .padding(.vertical, 8)
-                .glassEffect(.regular.tint(TawonTheme.runGreen.opacity(0.2)), in: RoundedRectangle(cornerRadius: 10))
+                .flatSurface(TawonTheme.runGreen.opacity(0.2))
             }
 
             if let err = errorMessage {
@@ -209,7 +209,7 @@ public struct ServerMonitorView: View {
                 }
                 .padding(.horizontal, 12)
                 .padding(.vertical, 8)
-                .glassEffect(.regular.tint(TawonTheme.prodRed.opacity(0.25)), in: RoundedRectangle(cornerRadius: 10))
+                .flatSurface(TawonTheme.prodRed.opacity(0.25))
             }
 
             // Metrics Grid + Active Processes Canvas
@@ -217,7 +217,7 @@ public struct ServerMonitorView: View {
                 if let snap = snapshot {
                     if !snap.metrics.isEmpty {
                         ScrollView(.horizontal, showsIndicators: false) {
-                            GlassEffectContainer(spacing: 8) {
+                            Group {
                                 HStack(spacing: 8) {
                                     ForEach(snap.metrics.sorted(by: { $0.key < $1.key }), id: \.key) { key, value in
                                         VStack(alignment: .leading, spacing: 3) {
@@ -231,7 +231,7 @@ public struct ServerMonitorView: View {
                                         .padding(.horizontal, 14)
                                         .padding(.vertical, 10)
                                         .frame(minWidth: 130, alignment: .leading)
-                                        .glassEffect(.regular, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                                        .flatSurface()
                                     }
                                 }
                                 .padding(.horizontal, 12)
@@ -367,7 +367,7 @@ public struct ServerMonitorView: View {
                                     Button("Kill") {
                                         pendingKillProcess = proc
                                     }
-                                    .buttonStyle(.glass)
+                                    .buttonStyle(.bordered)
                                     .controlSize(.small)
                                     .tint(TawonTheme.prodRed)
                                 }
@@ -382,9 +382,9 @@ public struct ServerMonitorView: View {
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .background(TawonTheme.canvasBg, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+            .background(TawonTheme.canvasBg, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
             .overlay(
-                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                RoundedRectangle(cornerRadius: 6, style: .continuous)
                     .strokeBorder(TawonTheme.cardStroke, lineWidth: 0.75)
             )
         }

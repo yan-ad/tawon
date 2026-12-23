@@ -38,7 +38,7 @@ public struct QueryBenchmarkSheet: View {
                     .font(.headline)
                 Spacer()
                 Button("Close") { dismiss() }
-                    .buttonStyle(.glass)
+                    .buttonStyle(.bordered)
                     .keyboardShortcut(.cancelAction)
             }
             .padding(14)
@@ -89,7 +89,7 @@ public struct QueryBenchmarkSheet: View {
                                 Label("Run Benchmark", systemImage: "play.fill")
                             }
                         }
-                        .buttonStyle(.glassProminent)
+                        .buttonStyle(.borderedProminent)
                         .disabled(isRunning || connectionID.isEmpty || primarySQL.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                     }
 
@@ -138,7 +138,7 @@ public struct QueryBenchmarkSheet: View {
                                 Spacer()
                             }
                             .padding(10)
-                            .glassEffect(.regular.tint((winner == "B" ? TawonTheme.runGreen : TawonTheme.accentBlue).opacity(0.2)), in: RoundedRectangle(cornerRadius: 10))
+                            .flatSurface((winner == "B" ? TawonTheme.runGreen : TawonTheme.accentBlue).opacity(0.2))
                         }
 
                         // Latency Summary Cards
@@ -214,7 +214,7 @@ public struct QueryBenchmarkSheet: View {
         .padding(.horizontal, 10)
         .padding(.vertical, 8)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .glassEffect(.regular, in: RoundedRectangle(cornerRadius: 10))
+        .flatSurface()
     }
 
     private func speedupSummary(pct: Double, winner: String) -> String {

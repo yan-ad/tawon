@@ -44,7 +44,7 @@ public struct BackupAndTasksSheet: View {
                 .frame(width: 320)
                 Spacer()
                 Button("Close") { dismiss() }
-                    .buttonStyle(.glass)
+                    .buttonStyle(.bordered)
                     .keyboardShortcut(.cancelAction)
             }
             .padding(14)
@@ -139,7 +139,7 @@ public struct BackupAndTasksSheet: View {
                                 Button("Run Now") {
                                     Task { await triggerNow(sched) }
                                 }
-                                .buttonStyle(.glassProminent)
+                                .buttonStyle(.borderedProminent)
                                 .controlSize(.mini)
                                 .disabled(isBusy)
 
@@ -150,14 +150,14 @@ public struct BackupAndTasksSheet: View {
                                         _ = try? await state.saveBackupSchedule(updated)
                                     }
                                 }
-                                .buttonStyle(.glass)
+                                .buttonStyle(.bordered)
                                 .controlSize(.mini)
 
                                 if let outPath = sched.lastOutputPath, !outPath.isEmpty {
                                     Button("Reveal File") {
                                         NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: outPath)])
                                     }
-                                    .buttonStyle(.glass)
+                                    .buttonStyle(.bordered)
                                     .controlSize(.mini)
                                 }
 
@@ -213,7 +213,7 @@ public struct BackupAndTasksSheet: View {
                         Button("Create Schedule") {
                             Task { await createSchedule() }
                         }
-                        .buttonStyle(.glassProminent)
+                        .buttonStyle(.borderedProminent)
                         .disabled(isBusy || newName.trimmingCharacters(in: .whitespaces).isEmpty || newConnID.isEmpty)
                     }
                 }
@@ -233,12 +233,12 @@ public struct BackupAndTasksSheet: View {
                 Button("Refresh") {
                     Task { await state.refreshTaskHistory() }
                 }
-                .buttonStyle(.glass)
+                .buttonStyle(.bordered)
                 .controlSize(.small)
                 Button("Clear Completed") {
                     Task { await state.clearTaskHistory() }
                 }
-                .buttonStyle(.glass)
+                .buttonStyle(.bordered)
                 .controlSize(.small)
                 .disabled(state.taskEntries.isEmpty)
             }
@@ -279,7 +279,7 @@ public struct BackupAndTasksSheet: View {
                             Button("Reveal") {
                                 NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: out)])
                             }
-                            .buttonStyle(.glass)
+                            .buttonStyle(.bordered)
                             .controlSize(.mini)
                         }
                     }

@@ -33,11 +33,11 @@ public struct ERDiagramView: View {
                 }
                 .padding(.horizontal, 12)
                 .frame(height: 28)
-                .glassEffect(.regular, in: .capsule)
+                .flatSurface()
 
                 Spacer()
 
-                GlassEffectContainer(spacing: 4) {
+                Group {
                     HStack(spacing: 4) {
                         Button {
                             zoom = max(0.45, zoom - 0.15)
@@ -73,7 +73,7 @@ public struct ERDiagramView: View {
                     }
                     .padding(.horizontal, 6)
                     .frame(height: 28)
-                    .glassEffect(.regular, in: .capsule)
+                    .flatSurface()
                 }
             }
             .frame(height: 30)
@@ -163,9 +163,9 @@ public struct ERDiagramView: View {
                     Text(err).foregroundStyle(TawonTheme.prodRed).padding()
                 }
             }
-            .background(TawonTheme.canvasBg, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+            .background(TawonTheme.canvasBg, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
             .overlay(
-                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                RoundedRectangle(cornerRadius: 6, style: .continuous)
                     .strokeBorder(TawonTheme.cardStroke, lineWidth: 0.75)
             )
         }
@@ -256,7 +256,7 @@ private struct ERTableCard: View {
             .padding(.vertical, 6)
         }
         .frame(width: width)
-        .glassEffect(.regular.interactive(), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .flatSurface()
         .onTapGesture(count: 2, perform: onDoubleClick)
     }
 }

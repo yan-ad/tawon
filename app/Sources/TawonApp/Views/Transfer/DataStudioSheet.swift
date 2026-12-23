@@ -68,7 +68,7 @@ public struct DataStudioSheet: View {
                 .frame(width: 560)
                 Spacer()
                 Button("Close") { dismiss() }
-                    .buttonStyle(.glass)
+                    .buttonStyle(.bordered)
                     .keyboardShortcut(.cancelAction)
             }
             .padding(14)
@@ -146,7 +146,7 @@ public struct DataStudioSheet: View {
                     } label: {
                         if isBusy { ProgressView().controlSize(.small) } else { Label("Import CSV / Excel", systemImage: "tray.and.arrow.down.fill") }
                     }
-                    .buttonStyle(.glassProminent)
+                    .buttonStyle(.borderedProminent)
                     .disabled(isBusy || csvPath.isEmpty || dstConnID.isEmpty || dstTable.isEmpty)
                 }
             }
@@ -180,7 +180,7 @@ public struct DataStudioSheet: View {
                     } label: {
                         if isBusy { ProgressView().controlSize(.small) } else { Label("Start Data Transfer", systemImage: "arrow.right.circle.fill") }
                     }
-                    .buttonStyle(.glassProminent)
+                    .buttonStyle(.borderedProminent)
                     .disabled(isBusy || srcConnID.isEmpty || dstConnID.isEmpty || srcTable.isEmpty)
                 }
             }
@@ -217,7 +217,7 @@ public struct DataStudioSheet: View {
                 } label: {
                     if isBusy { ProgressView().controlSize(.small) } else { Text("Compare") }
                 }
-                .buttonStyle(.glassProminent)
+                .buttonStyle(.borderedProminent)
                 .disabled(isBusy || srcConnID.isEmpty || dstConnID.isEmpty || srcTable.isEmpty)
             }
             .padding(12)
@@ -258,7 +258,7 @@ public struct DataStudioSheet: View {
                                 tab.sqlText = cmp.syncSql.joined(separator: "\n") + "\n"
                                 dismiss()
                             }
-                            .buttonStyle(.glassProminent)
+                            .buttonStyle(.borderedProminent)
                             .controlSize(.small)
                             .disabled(cmp.syncSql.isEmpty)
                         }
@@ -309,7 +309,7 @@ public struct DataStudioSheet: View {
                     } label: {
                         if isBusy { ProgressView().controlSize(.small) } else { Label("Execute SQL File", systemImage: "play.fill") }
                     }
-                    .buttonStyle(.glassProminent)
+                    .buttonStyle(.borderedProminent)
                     .disabled(isBusy || srcConnID.isEmpty || sqlFilePath.isEmpty)
                 }
             }
@@ -353,7 +353,7 @@ public struct DataStudioSheet: View {
                             Label("Export SQL Dump", systemImage: "externaldrive.badge.checkmark")
                         }
                     }
-                    .buttonStyle(.glassProminent)
+                    .buttonStyle(.borderedProminent)
                     .disabled(isBusy || srcConnID.isEmpty || dumpOutputPath.isEmpty)
                 }
             }
@@ -403,7 +403,7 @@ public struct DataStudioSheet: View {
                         Button("Preview SQL") {
                             Task { await runMockData(dryRun: true) }
                         }
-                        .buttonStyle(.glass)
+                        .buttonStyle(.bordered)
                         .disabled(isBusy || srcConnID.isEmpty || srcTable.isEmpty)
 
                         Button {
@@ -415,7 +415,7 @@ public struct DataStudioSheet: View {
                                 Label("Generate & Insert Rows", systemImage: "wand.and.stars")
                             }
                         }
-                        .buttonStyle(.glassProminent)
+                        .buttonStyle(.borderedProminent)
                         .disabled(isBusy || srcConnID.isEmpty || srcTable.isEmpty)
                     }
                 }
@@ -432,7 +432,7 @@ public struct DataStudioSheet: View {
                         .padding(10)
                 }
                 .frame(height: 140)
-                .background(.ultraThinMaterial)
+                .background(TawonTheme.muted.opacity(0.4))
             }
         }
     }

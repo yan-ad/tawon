@@ -80,7 +80,7 @@ public struct ResultDiffSheet: View {
                     .toggleStyle(.checkbox)
                     .font(.caption)
                 Button("Close") { dismiss() }
-                    .buttonStyle(.glass)
+                    .buttonStyle(.bordered)
                     .keyboardShortcut(.cancelAction)
             }
             .padding(14)

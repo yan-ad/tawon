@@ -104,7 +104,7 @@ public struct ConnectionEditorSheet: View {
                         Button("Parse") {
                             Task { await applyQuickURI() }
                         }
-                        .buttonStyle(.glass)
+                        .buttonStyle(.bordered)
                         .controlSize(.small)
                         .disabled(quickURI.trimmingCharacters(in: .whitespaces).isEmpty)
                     }

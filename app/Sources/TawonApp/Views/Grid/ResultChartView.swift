@@ -120,7 +120,7 @@ public struct ResultChartView: View {
                     Label("Save PNG", systemImage: "photo")
                         .font(.system(size: 11, weight: .medium))
                 }
-                .buttonStyle(.glass)
+                .buttonStyle(.bordered)
                 .controlSize(.mini)
             }
             .padding(.horizontal, 12)

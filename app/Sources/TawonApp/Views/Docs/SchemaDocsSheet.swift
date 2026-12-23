@@ -32,7 +32,7 @@ public struct SchemaDocsSheet: View {
                     .font(.headline)
                 Spacer()
                 Button("Close") { dismiss() }
-                    .buttonStyle(.glass)
+                    .buttonStyle(.bordered)
                     .keyboardShortcut(.cancelAction)
             }
             .padding(14)
@@ -71,7 +71,7 @@ public struct SchemaDocsSheet: View {
                         Label("Generate", systemImage: "sparkles")
                     }
                 }
-                .buttonStyle(.glassProminent)
+                .buttonStyle(.borderedProminent)
                 .disabled(isGenerating || connectionID.isEmpty)
             }
             .padding(12)
@@ -101,13 +101,13 @@ public struct SchemaDocsSheet: View {
                             NSPasteboard.general.setString(res.content, forType: .string)
                             state.statusMessage = "Copied \(res.format.uppercased()) data dictionary to clipboard"
                         }
-                        .buttonStyle(.glass)
+                        .buttonStyle(.bordered)
                         .controlSize(.small)
 
                         Button("Save File…") {
                             saveToFile(res)
                         }
-                        .buttonStyle(.glassProminent)
+                        .buttonStyle(.borderedProminent)
                         .controlSize(.small)
                     }
                     .padding(.horizontal, 14)

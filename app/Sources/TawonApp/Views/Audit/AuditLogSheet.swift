@@ -46,7 +46,7 @@ public struct AuditLogSheet: View {
                 }
                 .padding(.horizontal, 10)
                 .frame(width: 220, height: 26)
-                .glassEffect(.regular, in: .capsule)
+                .flatSurface()
 
                 Picker("", selection: $statusFilter) {
                     Text("All").tag("all")
@@ -59,11 +59,11 @@ public struct AuditLogSheet: View {
                 .controlSize(.small)
 
                 Button("Export JSON…") { exportJSON() }
-                    .buttonStyle(.glass)
+                    .buttonStyle(.bordered)
                     .controlSize(.small)
 
                 Button("Close") { dismiss() }
-                    .buttonStyle(.glass)
+                    .buttonStyle(.bordered)
                     .controlSize(.small)
                     .keyboardShortcut(.cancelAction)
             }

@@ -4,57 +4,36 @@ import SwiftUI
 /// High-FPS virtualized AppKit NSTableView grid for large database result sets
 /// with typed cell rendering, inline cell editing, row delete staging, and DataGrip-style
 /// right-click copy/filter context menus.
-public struct NativeDataGridView: NSViewRepresentable {
-    public let result: QueryResult
-    public let stagedEdits: [String: StagedCellEdit]
-    public let stagedDeletes: Set<Int>
-    public let relations: [TableRelationLink]
-    public let hiddenColumns: Set<String>
-    public let nullDisplayLabel: String
-    public let onSelectCell: (Int, Int) -> Void
-    public let onEditCell: (Int, Int, String, String?) -> Void
-    public let onToggleDeleteRow: (Int) -> Void
-    public let onQuickFilter: (String) -> Void
-    public let onJumpRelation: (TableRelationLink, String) -> Void
+struct NativeDataGridView: NSViewRepresentable {
+    let result: QueryResult
+    let stagedEdits: [String: StagedCellEdit]
+    var stagedDeletes: Set<Int> = []
+    /// New rows shown below the loaded ones until they are saved.
+    var stagedInserts: [[String: String]] = []
+    var relations: [TableRelationLink] = []
+    var hiddenColumns: Set<String> = []
+    var rowNumberOffset = 0
+    var nullDisplayLabel = "NULL"
+    let onSelectCell: (Int, Int) -> Void
+    let onEditCell: (Int, Int, String, String?) -> Void
+    var onToggleDeleteRow: (Int) -> Void = { _ in }
+    var onRemoveInsert: (Int) -> Void = { _ in }
+    var onFocus: () -> Void = {}
+    var onQuickFilter: (String) -> Void = { _ in }
+    var onJumpRelation: (TableRelationLink, String) -> Void = { _, _ in }
 
-    public init(
-        result: QueryResult,
-        stagedEdits: [String: StagedCellEdit],
-        stagedDeletes: Set<Int> = [],
-        relations: [TableRelationLink] = [],
-        hiddenColumns: Set<String> = [],
-        nullDisplayLabel: String = "NULL",
-        onSelectCell: @escaping (Int, Int) -> Void,
-        onEditCell: @escaping (Int, Int, String, String?) -> Void,
-        onToggleDeleteRow: @escaping (Int) -> Void = { _ in },
-        onQuickFilter: @escaping (String) -> Void = { _ in },
-        onJumpRelation: @escaping (TableRelationLink, String) -> Void = { _, _ in }
-    ) {
-        self.result = result
-        self.stagedEdits = stagedEdits
-        self.stagedDeletes = stagedDeletes
-        self.relations = relations
-        self.hiddenColumns = hiddenColumns
-        self.nullDisplayLabel = nullDisplayLabel
-        self.onSelectCell = onSelectCell
-        self.onEditCell = onEditCell
-        self.onToggleDeleteRow = onToggleDeleteRow
-        self.onQuickFilter = onQuickFilter
-        self.onJumpRelation = onJumpRelation
-    }
-
-    public func makeCoordinator() -> Coordinator {
+    func makeCoordinator() -> Coordinator {
         Coordinator(self)
     }
 
-    public func sizeThatFits(_ proposal: ProposedViewSize, nsView: NSScrollView, context: Context) -> CGSize? {
+    func sizeThatFits(_ proposal: ProposedViewSize, nsView: NSScrollView, context: Context) -> CGSize? {
         CGSize(
             width: proposal.width ?? 600,
             height: proposal.height ?? 260
         )
     }
 
-    public func makeNSView(context: Context) -> NSScrollView {
+    func makeNSView(context: Context) -> NSScrollView {
         let scrollView = NSScrollView()
         scrollView.hasVerticalScroller = true
         scrollView.hasHorizontalScroller = true
@@ -63,12 +42,12 @@ public struct NativeDataGridView: NSViewRepresentable {
         scrollView.drawsBackground = true
         scrollView.backgroundColor = TawonTheme.nsGridBg
 
-        let tableView = NSTableView()
+        let tableView = GridTableView()
         tableView.style = .plain
         tableView.backgroundColor = TawonTheme.nsGridBg
         tableView.gridColor = TawonTheme.nsGridLine
-        tableView.usesAlternatingRowBackgroundColors = true
-        tableView.gridStyleMask = [.solidVerticalGridLineMask, .solidHorizontalGridLineMask]
+        tableView.usesAlternatingRowBackgroundColors = false
+        tableView.gridStyleMask = .solidHorizontalGridLineMask
         tableView.rowHeight = 24
         tableView.intercellSpacing = NSSize(width: 6, height: 1)
         tableView.columnAutoresizingStyle = .noColumnAutoresizing
@@ -80,6 +59,9 @@ public struct NativeDataGridView: NSViewRepresentable {
         tableView.target = context.coordinator
         tableView.action = #selector(Coordinator.handleClick(_:))
         tableView.menu = context.coordinator.buildContextMenu()
+        tableView.onFocus = { [weak coordinator = context.coordinator] in coordinator?.parent.onFocus() }
+        tableView.onDelete = { [weak coordinator = context.coordinator] in coordinator?.deleteSelectedRow() }
+        tableView.onEdit = { [weak coordinator = context.coordinator] in coordinator?.editSelectedCell() }
 
         scrollView.documentView = tableView
         context.coordinator.tableView = tableView
@@ -88,20 +70,31 @@ public struct NativeDataGridView: NSViewRepresentable {
         return scrollView
     }
 
-    public func updateNSView(_ nsView: NSScrollView, context: Context) {
+    func updateNSView(_ nsView: NSScrollView, context: Context) {
+        let old = context.coordinator.parent
         context.coordinator.parent = self
         guard let tableView = nsView.documentView as? NSTableView else { return }
+        // Selecting a cell also lands here. Reloading only on real changes keeps scrolling and typing smooth.
+        guard old.result != result || old.stagedEdits != stagedEdits || old.stagedDeletes != stagedDeletes
+            || old.stagedInserts != stagedInserts || old.hiddenColumns != hiddenColumns
+            || old.nullDisplayLabel != nullDisplayLabel || old.rowNumberOffset != rowNumberOffset else { return }
+        // Reloading drops the highlight while the selected cell stays set, so Delete would hit a row nobody sees selected.
+        let selection = old.result == result ? tableView.selectedRowIndexes : []
         context.coordinator.syncColumns(in: tableView)
         tableView.reloadData()
+        if let last = selection.last, last < tableView.numberOfRows {
+            tableView.selectRowIndexes(selection, byExtendingSelection: false)
+        }
     }
 
     @MainActor
-    public final class Coordinator: NSObject, NSTableViewDataSource, NSTableViewDelegate, NSTextFieldDelegate, NSMenuDelegate {
-        public var parent: NativeDataGridView
+    final class Coordinator: NSObject, NSTableViewDataSource, NSTableViewDelegate, NSTextFieldDelegate, NSMenuDelegate {
+        var parent: NativeDataGridView
         weak var tableView: NSTableView?
         private var currentColumnSignature: [String] = []
+        private var selectedColumn = 0
 
-        public init(_ parent: NativeDataGridView) {
+        init(_ parent: NativeDataGridView) {
             self.parent = parent
         }
 
@@ -111,12 +104,18 @@ public struct NativeDataGridView: NSViewRepresentable {
             return menu
         }
 
-        public func menuNeedsUpdate(_ menu: NSMenu) {
+        func menuNeedsUpdate(_ menu: NSMenu) {
             menu.removeAllItems()
             guard let tv = tableView else { return }
             let row = tv.clickedRow
             let col = resolvedColumnIndex(forTableColumnIndex: tv.clickedColumn)
-            guard row >= 0, row < parent.result.rows.count else { return }
+            if row >= parent.result.rows.count {
+                let discard = NSMenuItem(title: "Discard New Row", action: #selector(ctxToggleDeleteRow), keyEquivalent: "")
+                discard.target = self
+                menu.addItem(discard)
+                return
+            }
+            guard row >= 0 else { return }
 
             if col >= 0, col < parent.result.columns.count {
                 let colName = parent.result.columns[col].name
@@ -307,8 +306,30 @@ public struct NativeDataGridView: NSViewRepresentable {
         }
 
         @objc private func ctxToggleDeleteRow() {
-            guard let (r, _) = clickedCoordinates() else { return }
-            parent.onToggleDeleteRow(r)
+            if let row = tableView?.clickedRow { delete(row) }
+        }
+
+        private func delete(_ row: Int) {
+            if row >= parent.result.rows.count {
+                parent.onRemoveInsert(row - parent.result.rows.count)
+            } else if row >= 0, parent.result.editable {
+                parent.onToggleDeleteRow(row)
+            }
+        }
+
+        func deleteSelectedRow() {
+            if let row = tableView?.selectedRow { delete(row) }
+        }
+
+        func editSelectedCell() {
+            guard let tableView, tableView.selectedRow >= 0,
+                  let column = tableView.tableColumns.firstIndex(where: { $0.identifier.rawValue == "col_\(selectedColumn)" }) else { return }
+            tableView.editColumn(column, row: tableView.selectedRow, with: nil, select: true)
+        }
+
+        func tableViewSelectionDidChange(_ notification: Notification) {
+            guard let row = tableView?.selectedRow, row >= 0, row < parent.result.rows.count else { return }
+            parent.onSelectCell(row, selectedColumn)
         }
 
         private func sqlLiteral(_ cell: CellValue) -> String {
@@ -344,10 +365,18 @@ public struct NativeDataGridView: NSViewRepresentable {
             for (idx, meta) in parent.result.columns.enumerated() {
                 if parent.hiddenColumns.contains(meta.name) { continue }
                 let col = NSTableColumn(identifier: NSUserInterfaceItemIdentifier("col_\(idx)"))
-                let pkBadge = (meta.primaryKey == true) ? "🔑 " : ""
-                col.title = "\(pkBadge)\(meta.name)"
+                col.title = meta.name
                 col.headerToolTip = "\(meta.name) (\(meta.dataType))"
                 col.width = computeColumnWidth(index: idx, title: col.title)
+                if meta.primaryKey == true, let key = NSImage(systemSymbolName: "key.fill", accessibilityDescription: "Primary key")?
+                    .withSymbolConfiguration(.init(pointSize: 9, weight: .regular).applying(.init(paletteColors: [.tertiaryLabelColor]))) {
+                    let badge = NSTextAttachment()
+                    badge.image = key
+                    let title = NSMutableAttributedString(string: meta.name + "  ", attributes: [.font: col.headerCell.font ?? .systemFont(ofSize: 11), .foregroundColor: NSColor.headerTextColor])
+                    title.append(NSAttributedString(attachment: badge))
+                    col.headerCell.attributedStringValue = title
+                    col.width += 16
+                }
                 col.minWidth = 60
                 col.maxWidth = 600
                 tableView.addTableColumn(col)
@@ -366,11 +395,11 @@ public struct NativeDataGridView: NSViewRepresentable {
             return CGFloat(min(max(maxChars * 8 + 20, 90), 340))
         }
 
-        public func numberOfRows(in tableView: NSTableView) -> Int {
-            parent.result.rows.count
+        func numberOfRows(in tableView: NSTableView) -> Int {
+            parent.result.rows.count + parent.stagedInserts.count
         }
 
-        public func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
+        func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
             guard let tableColumn else { return nil }
             let identifier = tableColumn.identifier
 
@@ -397,12 +426,26 @@ public struct NativeDataGridView: NSViewRepresentable {
             guard let tf = cellView.textField else { return cellView }
             let isRowDeleted = parent.stagedDeletes.contains(row)
 
+            if row >= parent.result.rows.count {
+                let draft = parent.stagedInserts[row - parent.result.rows.count]
+                let columnIndex = Int(identifier.rawValue.dropFirst(4))
+                let value = columnIndex.flatMap { draft[parent.result.columns[$0].name] }
+                tf.isEditable = false
+                tf.alignment = .left
+                tf.font = NSFont.monospacedSystemFont(ofSize: 12, weight: .regular)
+                tf.textColor = value == nil ? .tertiaryLabelColor : .labelColor
+                tf.stringValue = identifier.rawValue == "__row_num__" ? "+" : (value ?? "default")
+                cellView.wantsLayer = true
+                cellView.layer?.backgroundColor = NSColor.systemGreen.withAlphaComponent(0.14).cgColor
+                return cellView
+            }
+
             if identifier.rawValue == "__row_num__" {
                 tf.isEditable = false
                 tf.alignment = .right
                 tf.font = NSFont.monospacedDigitSystemFont(ofSize: 11, weight: .regular)
                 tf.textColor = isRowDeleted ? NSColor.systemRed : NSColor.tertiaryLabelColor
-                tf.stringValue = isRowDeleted ? "−\(row + 1)" : "\(row + 1)"
+                tf.stringValue = isRowDeleted ? "−\(row + 1 + parent.rowNumberOffset)" : "\(row + 1 + parent.rowNumberOffset)"
                 cellView.wantsLayer = isRowDeleted
                 cellView.layer?.backgroundColor = isRowDeleted ? NSColor.systemRed.withAlphaComponent(0.18).cgColor : nil
                 return cellView
@@ -444,6 +487,7 @@ public struct NativeDataGridView: NSViewRepresentable {
                 cellView.layer?.cornerRadius = 3
             } else {
                 cellView.wantsLayer = false
+                cellView.layer?.backgroundColor = nil
                 tf.stringValue = cell.kind == .null ? parent.nullDisplayLabel : cell.display
                 switch cell.kind {
                 case .null:
@@ -478,12 +522,13 @@ public struct NativeDataGridView: NSViewRepresentable {
         @objc func handleClick(_ sender: NSTableView) {
             let row = sender.clickedRow
             let col = resolvedColumnIndex(forTableColumnIndex: sender.clickedColumn)
-            if row >= 0 && col >= 0 && col < parent.result.columns.count {
+            if row >= 0 && row < parent.result.rows.count && col >= 0 && col < parent.result.columns.count {
+                selectedColumn = col
                 parent.onSelectCell(row, col)
             }
         }
 
-        public func controlTextDidEndEditing(_ obj: Notification) {
+        func controlTextDidEndEditing(_ obj: Notification) {
             guard let tf = obj.object as? NSTextField else { return }
             let row = tf.tag / 100_000
             let col = tf.tag % 100_000
@@ -491,11 +536,58 @@ public struct NativeDataGridView: NSViewRepresentable {
 
             let newText = tf.stringValue
             let original = parent.result.rows[row][col]
-            if newText == original.display { return }
+            if let staged = parent.stagedEdits["\(row):\(col)"] {
+                if newText == (staged.newValue ?? parent.nullDisplayLabel) { return }
+            } else if newText == (original.kind == .null ? parent.nullDisplayLabel : original.display) {
+                // Leaving a cell untouched must not stage an edit, least of all the word NULL as text.
+                return
+            }
 
             let colName = parent.result.columns[col].name
-            let val: String? = (newText.uppercased() == "NULL" && original.kind == .null) ? nil : newText
+            let val: String? = newText == "NULL" ? nil : newText
             parent.onEditCell(row, col, colName, val)
         }
+    }
+}
+
+/// Adds the grid's own keys: Delete stages a row delete, F2 or Return edits the selected cell.
+final class GridTableView: NSTableView {
+    var onFocus: (() -> Void)?
+    var onDelete: (() -> Void)?
+    var onEdit: (() -> Void)?
+
+    /// Lines stop at the last row, so the space below stays empty.
+    override func drawGrid(inClipRect clipRect: NSRect) {
+        guard numberOfRows > 0 else { return }
+        let rows = NSRect(x: clipRect.minX, y: clipRect.minY, width: clipRect.width, height: rect(ofRow: numberOfRows - 1).maxY - clipRect.minY)
+        if rows.height > 0 { super.drawGrid(inClipRect: rows) }
+    }
+
+    override func becomeFirstResponder() -> Bool {
+        let accepted = super.becomeFirstResponder()
+        if accepted { onFocus?() }
+        return accepted
+    }
+
+    override func mouseDown(with event: NSEvent) {
+        onFocus?()
+        super.mouseDown(with: event)
+    }
+
+    override func keyDown(with event: NSEvent) {
+        switch event.keyCode {
+        case 51, 117: onDelete?()
+        case 120, 36: onEdit?()
+        default: super.keyDown(with: event)
+        }
+    }
+
+    override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        // F2 is a menu key (next bookmark) unless the grid has focus.
+        if window?.firstResponder === self, event.keyCode == 120, event.modifierFlags.isDisjoint(with: [.command, .shift, .option, .control]) {
+            onEdit?()
+            return true
+        }
+        return super.performKeyEquivalent(with: event)
     }
 }

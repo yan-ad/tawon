@@ -74,6 +74,15 @@ public struct EngineSpec: Codable, Sendable, Identifiable, Hashable {
     public var id: EngineKind { kind }
 }
 
+/// Decodes to nil instead of failing the whole list when one element is not understood.
+struct Lenient<Value: Decodable & Sendable>: Decodable, Sendable {
+    let value: Value?
+
+    init(from decoder: any Decoder) throws {
+        value = try? Value(from: decoder)
+    }
+}
+
 public struct SSHConfig: Codable, Sendable, Hashable {
     public var enabled: Bool = false
     public var host: String = ""

@@ -86,7 +86,7 @@ public struct MongoBrowserView: View {
                 }
                 .padding(.horizontal, 10)
                 .frame(height: 28)
-                .glassEffect(.regular, in: .capsule)
+                .flatSurface()
 
                 HStack(spacing: 6) {
                     Text("Filter")
@@ -99,7 +99,7 @@ public struct MongoBrowserView: View {
                 }
                 .padding(.horizontal, 10)
                 .frame(height: 28)
-                .glassEffect(.regular, in: .capsule)
+                .flatSurface()
 
                 HStack(spacing: 6) {
                     Text("Sort")
@@ -113,9 +113,9 @@ public struct MongoBrowserView: View {
                 }
                 .padding(.horizontal, 10)
                 .frame(height: 28)
-                .glassEffect(.regular, in: .capsule)
+                .flatSurface()
 
-                GlassEffectContainer(spacing: 6) {
+                Group {
                     HStack(spacing: 6) {
                         Button {
                             aggregateMode.toggle()
@@ -126,7 +126,7 @@ public struct MongoBrowserView: View {
                                 .frame(height: 28)
                         }
                         .buttonStyle(.plain)
-                        .glassEffect(.regular.tint(aggregateMode ? TawonTheme.explainCyan.opacity(0.25) : Color.clear).interactive(), in: .capsule)
+                        .flatSurface(aggregateMode ? TawonTheme.explainCyan.opacity(0.25) : Color.clear)
 
                         Button {
                             Task {
@@ -149,7 +149,7 @@ public struct MongoBrowserView: View {
                             .frame(height: 28)
                         }
                         .buttonStyle(.plain)
-                        .glassEffect(.regular.tint(TawonTheme.runGreen.opacity(0.28)).interactive(), in: .capsule)
+                        .flatSurface(TawonTheme.runGreen.opacity(0.28))
 
                         if connection?.readOnly != true {
                             Button {
@@ -161,7 +161,7 @@ public struct MongoBrowserView: View {
                                     .frame(height: 28)
                             }
                             .buttonStyle(.plain)
-                            .glassEffect(.regular.interactive(), in: .capsule)
+                            .flatSurface()
                         }
                     }
                 }
@@ -176,7 +176,7 @@ public struct MongoBrowserView: View {
                 }
                 .padding(.horizontal, 12)
                 .padding(.vertical, 6)
-                .glassEffect(.regular.tint(TawonTheme.prodRed.opacity(0.22)), in: RoundedRectangle(cornerRadius: 10))
+                .flatSurface(TawonTheme.prodRed.opacity(0.22))
             }
 
             if aggregateMode {
@@ -241,13 +241,13 @@ public struct MongoBrowserView: View {
                                 Button("Delete", role: .destructive) {
                                     Task { await deleteSelected(id: id) }
                                 }
-                                .buttonStyle(.glass)
+                                .buttonStyle(.bordered)
                                 .controlSize(.small)
 
                                 Button("Save Document") {
                                     Task { await saveSelected(id: id) }
                                 }
-                                .buttonStyle(.glassProminent)
+                                .buttonStyle(.borderedProminent)
                                 .controlSize(.small)
                             }
                         }
@@ -266,9 +266,9 @@ public struct MongoBrowserView: View {
                 .padding(14)
                 .frame(minWidth: 360)
             }
-            .background(TawonTheme.canvasBg, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+            .background(TawonTheme.canvasBg, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
             .overlay(
-                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                RoundedRectangle(cornerRadius: 6, style: .continuous)
                     .strokeBorder(TawonTheme.cardStroke, lineWidth: 0.75)
             )
         }
@@ -289,11 +289,11 @@ public struct MongoBrowserView: View {
                 HStack {
                     Spacer()
                     Button("Cancel") { showInsertSheet = false }
-                        .buttonStyle(.glass)
+                        .buttonStyle(.bordered)
                     Button("Insert Document") {
                         Task { await insertDocument() }
                     }
-                    .buttonStyle(.glassProminent)
+                    .buttonStyle(.borderedProminent)
                     .disabled(collection.isEmpty || newDocJSON.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 }
             }

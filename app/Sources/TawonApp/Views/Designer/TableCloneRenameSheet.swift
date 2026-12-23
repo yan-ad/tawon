@@ -46,7 +46,7 @@ public struct TableCloneRenameSheet: View {
                 .font(.headline)
                 Spacer()
                 Button("Cancel") { onDone() }
-                    .buttonStyle(.glass)
+                    .buttonStyle(.bordered)
                     .keyboardShortcut(.cancelAction)
             }
 
@@ -80,7 +80,7 @@ public struct TableCloneRenameSheet: View {
                         Text(isDuplicate ? "Duplicate Table" : "Rename Table")
                     }
                 }
-                .buttonStyle(.glassProminent)
+                .buttonStyle(.borderedProminent)
                 .keyboardShortcut(.defaultAction)
                 .disabled(isBusy || targetName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             }

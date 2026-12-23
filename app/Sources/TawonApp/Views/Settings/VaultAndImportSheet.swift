@@ -48,7 +48,7 @@ public struct VaultAndImportSheet: View {
                 .frame(width: 360)
                 Spacer()
                 Button("Close") { dismiss() }
-                    .buttonStyle(.glass)
+                    .buttonStyle(.bordered)
                     .keyboardShortcut(.cancelAction)
             }
             .padding(14)
@@ -118,7 +118,7 @@ public struct VaultAndImportSheet: View {
                     } label: {
                         if isBusy { ProgressView().controlSize(.small) } else { Label("Import Profiles", systemImage: "tray.and.arrow.down.fill") }
                     }
-                    .buttonStyle(.glassProminent)
+                    .buttonStyle(.borderedProminent)
                     .disabled(isBusy || importPath.trimmingCharacters(in: .whitespaces).isEmpty)
                 }
             }
@@ -160,7 +160,7 @@ public struct VaultAndImportSheet: View {
                     } label: {
                         Label("Export Vault…", systemImage: "lock.doc.fill")
                     }
-                    .buttonStyle(.glassProminent)
+                    .buttonStyle(.borderedProminent)
                     .disabled(isBusy || exportPassphrase.count < 6 || exportPassphrase != exportPassphraseConfirm)
                 }
             }
@@ -185,7 +185,7 @@ public struct VaultAndImportSheet: View {
                     } label: {
                         Label("Decrypt & Restore", systemImage: "lock.open.fill")
                     }
-                    .buttonStyle(.glass)
+                    .buttonStyle(.bordered)
                     .disabled(isBusy || restoreVaultPath.isEmpty || restorePassphrase.isEmpty)
                 }
             }

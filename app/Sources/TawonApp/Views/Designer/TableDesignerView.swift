@@ -48,11 +48,11 @@ public struct TableDesignerView: View {
                 }
                 .padding(.horizontal, 12)
                 .frame(height: 28)
-                .glassEffect(.regular, in: .capsule)
+                .flatSurface()
 
                 Spacer()
 
-                GlassEffectContainer(spacing: 6) {
+                Group {
                     HStack(spacing: 6) {
                         Button {
                             Task {
@@ -65,7 +65,7 @@ public struct TableDesignerView: View {
                                 .frame(width: 28, height: 28)
                         }
                         .buttonStyle(.plain)
-                        .glassEffect(.regular.interactive(), in: .circle)
+                        .flatSurface()
                         .help("Reload Table Structure")
 
                         if !pendingChanges.isEmpty {
@@ -73,19 +73,19 @@ public struct TableDesignerView: View {
                                 pendingChanges.removeAll()
                                 designerError = nil
                             }
-                            .buttonStyle(.glass)
+                            .buttonStyle(.bordered)
                             .controlSize(.small)
 
                             Button("Preview DDL") {
                                 Task { await previewOrApply(dryRun: true) }
                             }
-                            .buttonStyle(.glass)
+                            .buttonStyle(.bordered)
                             .controlSize(.small)
 
                             Button("Apply DDL") {
                                 Task { await previewOrApply(dryRun: false) }
                             }
-                            .buttonStyle(.glassProminent)
+                            .buttonStyle(.borderedProminent)
                             .controlSize(.small)
                         }
                     }
@@ -194,7 +194,7 @@ public struct TableDesignerView: View {
                                 } label: {
                                     Label("Add Column", systemImage: "plus")
                                 }
-                                .buttonStyle(.glass)
+                                .buttonStyle(.bordered)
                                 .controlSize(.small)
                             }
 
@@ -245,7 +245,7 @@ public struct TableDesignerView: View {
                                 } label: {
                                     Label("Add Index", systemImage: "plus")
                                 }
-                                .buttonStyle(.glass)
+                                .buttonStyle(.bordered)
                                 .controlSize(.small)
                             }
 
@@ -292,7 +292,7 @@ public struct TableDesignerView: View {
                                     .textSelection(.enabled)
                                     .padding(12)
                                     .frame(maxWidth: .infinity, alignment: .leading)
-                                    .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 10))
+                                    .background(TawonTheme.muted.opacity(0.4), in: RoundedRectangle(cornerRadius: 10))
                             }
                         }
                         .padding(16)
@@ -304,9 +304,9 @@ public struct TableDesignerView: View {
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
             }
-            .background(TawonTheme.canvasBg, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+            .background(TawonTheme.canvasBg, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
             .overlay(
-                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                RoundedRectangle(cornerRadius: 6, style: .continuous)
                     .strokeBorder(TawonTheme.cardStroke, lineWidth: 0.75)
             )
         }
@@ -322,17 +322,17 @@ public struct TableDesignerView: View {
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .padding(10)
                 }
-                .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 8))
+                .background(TawonTheme.muted.opacity(0.4), in: RoundedRectangle(cornerRadius: 8))
                 .frame(height: 220)
                 HStack {
                     Spacer()
                     Button("Cancel") { showPreviewSheet = false }
-                        .buttonStyle(.glass)
+                        .buttonStyle(.bordered)
                     Button("Apply DDL") {
                         showPreviewSheet = false
                         Task { await previewOrApply(dryRun: false) }
                     }
-                    .buttonStyle(.glassProminent)
+                    .buttonStyle(.borderedProminent)
                 }
             }
             .padding(16)

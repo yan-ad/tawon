@@ -13,6 +13,31 @@ public enum WorkspaceTabKind: String, Sendable {
     case queryBuilder
 }
 
+/// What the lower pane of a query tab shows.
+enum ResultViewMode: String, CaseIterable {
+    case grid, summary, chart, messages, explain
+}
+
+enum RightPanel: String, CaseIterable {
+    case sqlLibrary, sqlFiles, history
+}
+
+enum ContextPicker {
+    case connection, database, schema
+}
+
+/// Which part of the window last took focus. Decides what shared shortcuts such as ⌘D and ⌘E act on.
+enum FocusArea {
+    case sidebar, editor, grid
+}
+
+struct TableRef: Equatable {
+    let connectionId: String
+    let database: String
+    let schema: String
+    let table: String
+}
+
 public struct StagedCellEdit: Hashable, Sendable {
     public let rowIndex: Int
     public let columnIndex: Int
@@ -35,7 +60,9 @@ public final class WorkspaceTab: Identifiable {
     public var whereClause: String = ""
     public var orderBy: String = ""
     public var pageOffset: Int = 0
-    public var pageLimit: Int = 200
+    public var pageLimit: Int = 100
+    var totalRows: Int64?
+    var isCountingRows = false
     public var txAutoCommit: Bool = true
     public var txActive: Bool = false
     public var txStatementCount: Int = 0
@@ -48,7 +75,13 @@ public final class WorkspaceTab: Identifiable {
     public var scriptResults: [ScriptStatementResult] = []
     public var selectedScriptIndex: Int = 0
     public var explainResult: ExplainResult?
-    public var showExplainView: Bool = false
+    var resultView: ResultViewMode = .grid
+    public var showExplainView: Bool {
+        get { resultView == .explain }
+        set {
+            if newValue { resultView = .explain } else if resultView == .explain { resultView = .grid }
+        }
+    }
     public var structure: TableStructure?
     public var erDiagram: ERDiagram?
     public var lintIssues: [LintIssue] = []
@@ -62,6 +95,19 @@ public final class WorkspaceTab: Identifiable {
     public var previewStatements: [String] = []
     public var showSQLPreviewSheet: Bool = false
     public var selectedCell: (row: Int, col: Int)?
+    var showCellInspector = false
+    var showTransposed = false
+    var autoRefreshSeconds = 0
+    var hiddenColumns: Set<String> = []
+    var openPicker: ContextPicker?
+    var showGoToLine = false
+    @ObservationIgnored weak var editor: SQLTextView?
+    @ObservationIgnored var editorSelection: NSRange?
+
+    /// The selection or the statement at the caret. Falls back to the whole text when no editor is on screen.
+    var statementToRun: String {
+        editor?.extractStatementAtSelection() ?? sqlText
+    }
 
     public var totalStagedChanges: Int {
         stagedEdits.count + stagedDeletes.count + stagedInserts.count
@@ -116,6 +162,7 @@ public final class AppState {
     public var engines: [EngineSpec] = []
     public var connections: [ConnectionConfig] = []
     public var connectedIDs: Set<String> = []
+    var connectingIDs: Set<String> = []
     public var serverVersions: [String: String] = [:]
 
     public var databasesByConn: [String: [DatabaseInfo]] = [:]
@@ -125,15 +172,46 @@ public final class AppState {
     public var completionCatalogByConn: [String: CompletionCatalog] = [:]
 
     public var tabs: [WorkspaceTab] = []
-    public var selectedTabID: UUID?
+    public var selectedTabID: UUID? {
+        didSet {
+            guard !isTravelingTabHistory, let selectedTabID, selectedTabID != oldValue else { return }
+            if tabHistory.indices.contains(tabHistoryIndex + 1) { tabHistory.removeSubrange((tabHistoryIndex + 1)...) }
+            tabHistory.append(selectedTabID)
+            tabHistoryIndex = tabHistory.count - 1
+        }
+    }
+    @ObservationIgnored private var tabHistory: [UUID] = []
+    @ObservationIgnored private var tabHistoryIndex = -1
+    @ObservationIgnored private var isTravelingTabHistory = false
+    var closedTabs: [WorkspaceTab] = []
+
+    var rightPanel: RightPanel? {
+        didSet { if let rightPanel { lastRightPanel = rightPanel } }
+    }
+    private(set) var lastRightPanel = RightPanel.sqlLibrary
+    var rightPanelWidth: CGFloat = 300
+    var inspectorWidth: CGFloat = 280
+    var focusArea: FocusArea = .editor
+    var expandedNodes: Set<String> = []
+    var collapsedFolders: Set<String> = []
+    var emptyFolders: [String] = UserDefaults.standard.stringArray(forKey: "sidebar.emptyFolders") ?? [] {
+        didSet { UserDefaults.standard.set(emptyFolders, forKey: "sidebar.emptyFolders") }
+    }
+    var selectedTable: TableRef?
+    var sidebarScrollTarget: String?
+    var focusSidebarSearch = false
+    var sqlFolderPath: String? = UserDefaults.standard.string(forKey: "sqlFiles.folder") {
+        didSet { UserDefaults.standard.set(sqlFolderPath, forKey: "sqlFiles.folder") }
+    }
+    var wrapsEditorLines: Bool = UserDefaults.standard.object(forKey: "editor.wrap") as? Bool ?? true {
+        didSet { UserDefaults.standard.set(wrapsEditorLines, forKey: "editor.wrap") }
+    }
 
     public var history: [HistoryEntry] = []
     public var savedQueries: [SavedQuery] = []
     public var showConnectionSheet: Bool = false
     public var editingConnection: ConnectionConfig?
     public var showCommandPalette: Bool = false
-    public var showHistoryDrawer: Bool = false
-    public var showSnippetsDrawer: Bool = false
     public var showDriverManager: Bool = false
     public var showSchemaDiffSheet: Bool = false
     public var showDataStudioSheet: Bool = false
@@ -160,8 +238,11 @@ public final class AppState {
     public var sidebarVisible: Bool = true
     public var sidebarWidth: CGFloat = 256
     public var selectedConnectionID: String?
-    public var appearance: AppAppearance = .system
-    public var statusMessage: String = "Starting engine…"
+    public var appearance: AppAppearance = AppAppearance(rawValue: UserDefaults.standard.string(forKey: "appearance") ?? "") ?? .system {
+        didSet { UserDefaults.standard.set(appearance.rawValue, forKey: "appearance") }
+    }
+    /// Shown as a toast.
+    public var statusMessage: String = ""
 
     // Production guard confirmation state
     public var pendingDangerConfirmation: (tab: WorkspaceTab, sql: String, message: String)?
@@ -180,7 +261,9 @@ public final class AppState {
         do {
             let client = try await processManager.start()
             self.rpc = client
-            self.engines = try await client.callVoidParams(method: "engine.list")
+            // Skips engines this build of the app has no case for, so a newer engine binary still starts.
+            let listed: [Lenient<EngineSpec>] = try await client.callVoidParams(method: "engine.list")
+            self.engines = listed.compactMap(\.value)
             self.connections = try await client.callVoidParams(method: "connection.list")
             self.history = try await client.call(
                 method: "history.list",
@@ -193,16 +276,20 @@ public final class AppState {
             self.pinnedItems = (try? await client.callVoidParams(method: "pinned.list")) ?? []
             self.engineReady = true
             self.engineError = nil
-            self.statusMessage = "Engine ready • \(engines.count) native drivers loaded"
 
             await restoreWorkspaceTabs()
-            if tabs.isEmpty {
-                openNewQueryTab(connection: connections.first)
+            if let restored = activeTab, restored.kind == .tableData, restored.connectionId.map(isSafeToAutoConnect) == true {
+                await reloadTableData(for: restored)
             }
         } catch {
             self.engineError = error.localizedDescription
             self.statusMessage = "Engine failed to start"
         }
+    }
+
+    /// Restoring a tab at launch may open a local file, never a network server the user has not asked for.
+    private func isSafeToAutoConnect(_ connectionId: String) -> Bool {
+        connection(for: connectionId)?.engine == .sqlite
     }
 
     public func shutdown() async {
@@ -266,7 +353,9 @@ public final class AppState {
 
     public func connect(_ config: ConnectionConfig) async {
         guard let rpc else { return }
-        statusMessage = "Connecting to \(config.name)…"
+        guard !connectingIDs.contains(config.id) else { return }
+        connectingIDs.insert(config.id)
+        defer { connectingIDs.remove(config.id) }
         let hydrated = KeychainStore.hydrateSecrets(into: config)
         do {
             let res: ConnectionTestResult = try await rpc.call(method: "connection.connect", params: hydrated)
@@ -274,11 +363,11 @@ public final class AppState {
             if let ver = res.serverVersion {
                 serverVersions[config.id] = ver
             }
-            statusMessage = "\(config.name) connected (\(res.latencyMs) ms)"
             await loadDatabases(for: config)
             await refreshCompletionCatalog(connectionId: config.id, database: config.database ?? "", schema: "")
         } catch {
-            statusMessage = "Connect failed: \(error.localizedDescription)"
+            expandedNodes.remove(config.id)
+            statusMessage = "Connecting to \(config.name) failed: \(error.localizedDescription)"
         }
     }
 
@@ -449,13 +538,21 @@ public final class AppState {
 
     @discardableResult
     public func openNewQueryTab(connection: ConnectionConfig? = nil, database: String? = nil) -> WorkspaceTab {
-        let targetConn = connection ?? connections.first(where: { connectedIDs.contains($0.id) }) ?? connections.first
+        // Same context as the tab in front, then the sidebar selection, then a sole live connection.
+        // Otherwise the tab opens without one and the user picks it in the editor toolbar.
+        let live = connections.filter { connectedIDs.contains($0.id) }
+        let targetConn = connection
+            ?? self.connection(for: activeTab?.connectionId)
+            ?? self.connection(for: selectedConnectionID)
+            ?? (live.count == 1 ? live.first : nil)
+        let inheritsContext = connection == nil && activeTab?.connectionId == targetConn?.id
+        let number = tabs.filter { $0.kind == .queryConsole }.count + 1
         let tab = WorkspaceTab(
             kind: .queryConsole,
-            title: targetConn?.name ?? "Console \(tabs.filter { $0.kind == .queryConsole }.count + 1)",
+            title: "Query \(number)",
             connectionId: targetConn?.id,
-            database: database ?? targetConn?.database,
-            sqlText: "SELECT 1;\n"
+            database: database ?? (inheritsContext ? activeTab?.database : nil) ?? targetConn?.database,
+            schema: inheritsContext && database == nil ? activeTab?.schema : nil
         )
         tabs.append(tab)
         selectedTabID = tab.id
@@ -1075,21 +1172,72 @@ public final class AppState {
 
     public func closeTab(_ tab: WorkspaceTab) {
         if tab.txActive {
+            // Auto-commit first, so the rollback does not open a new transaction for a tab that is gone.
+            tab.txAutoCommit = true
             Task { await rollbackTransaction(in: tab) }
         }
         if let reqId = tab.activeRequestId {
             Task { await cancelQuery(requestId: reqId) }
         }
-        tabs.removeAll { $0.id == tab.id }
+        guard let index = tabs.firstIndex(where: { $0.id == tab.id }) else { return }
+        tabs.remove(at: index)
+        closedTabs.removeAll { $0.id == tab.id }
+        closedTabs.insert(tab, at: 0)
+        if closedTabs.count > 20 { closedTabs.removeLast() }
         if selectedTabID == tab.id {
-            selectedTabID = tabs.last?.id
+            selectedTabID = tabs.isEmpty ? nil : tabs[min(index, tabs.count - 1)].id
         }
         scheduleSaveWorkspaceTabs()
     }
 
+    func reopenClosedTab(_ tab: WorkspaceTab? = nil) {
+        guard let target = tab ?? closedTabs.first else { return }
+        closedTabs.removeAll { $0.id == target.id }
+        tabs.append(target)
+        select(target)
+    }
+
+    func closeOtherTabs(than tab: WorkspaceTab) {
+        for other in tabs where other.id != tab.id && !other.txActive && other.totalStagedChanges == 0 { closeTab(other) }
+        select(tab)
+        if tabs.count > 1 { statusMessage = "Kept tabs with uncommitted changes open" }
+    }
+
+    func select(_ tab: WorkspaceTab) {
+        selectedTabID = tab.id
+        if let connectionId = tab.connectionId { selectedConnectionID = connectionId }
+        scheduleSaveWorkspaceTabs()
+    }
+
+    func selectTab(offset: Int) {
+        guard !tabs.isEmpty else { return }
+        let current = tabs.firstIndex { $0.id == selectedTabID } ?? 0
+        select(tabs[(current + offset + tabs.count) % tabs.count])
+    }
+
+    func selectTab(number: Int) {
+        guard let tab = number == 9 ? tabs.last : (tabs.indices.contains(number - 1) ? tabs[number - 1] : nil) else { return }
+        select(tab)
+    }
+
+    func travelTabHistory(by step: Int) {
+        var index = tabHistoryIndex + step
+        while tabHistory.indices.contains(index) {
+            if let tab = tabs.first(where: { $0.id == tabHistory[index] }), tab.id != selectedTabID {
+                isTravelingTabHistory = true
+                select(tab)
+                isTravelingTabHistory = false
+                tabHistoryIndex = index
+                return
+            }
+            index += step
+        }
+    }
+
     // MARK: - Query & Data Grid Execution
 
-    public func executeActiveStatement(in tab: WorkspaceTab, sqlOverride: String?, confirmDanger: Bool = false, skipParamCheck: Bool = false) async {
+    public func executeActiveStatement(in tab: WorkspaceTab, sqlOverride: String?, confirmDanger: Bool = false, skipParamCheck: Bool = false, inNewResultTab: Bool = false) async {
+        guard !tab.isRunning else { return }
         guard let rpc, let connId = tab.connectionId else {
             tab.errorMessage = "Select and connect to a database first."
             return
@@ -1134,11 +1282,22 @@ public final class AppState {
                     confirmDanger: confirmDanger
                 )
             )
+            if inNewResultTab {
+                var kept = tab.scriptResults
+                if kept.isEmpty, let current = tab.result {
+                    kept = [ScriptStatementResult(index: 0, sql: current.executedSql, result: current, error: nil, durationMs: current.durationMs)]
+                }
+                let index = kept.count
+                kept.append(ScriptStatementResult(index: index, sql: sqlToRun, result: res, error: nil, durationMs: res.durationMs))
+                tab.scriptResults = kept
+                tab.selectedScriptIndex = index
+            } else {
+                tab.scriptResults = []
+            }
             tab.result = res
-            tab.scriptResults = []
-            tab.showExplainView = false
+            tab.selectedCell = nil
+            tab.resultView = .grid
             if tab.txActive { tab.txStatementCount += 1 }
-            statusMessage = "Query completed in \(res.durationMs) ms • \(res.rowCount) rows"
             scheduleSaveWorkspaceTabs()
             await refreshHistory()
         } catch let err as RPCClientError where err.isGuardBlocked && !confirmDanger {
@@ -1192,10 +1351,19 @@ public final class AppState {
                 )
             )
             tab.result = res
-            statusMessage = "\(table): \(res.rowCount) rows in \(res.durationMs) ms"
+            tab.selectedCell = nil
         } catch {
             tab.errorMessage = error.localizedDescription
         }
+    }
+
+    /// Exact row count of the whole table. Runs only when asked for, since it can be slow on large tables.
+    func countRows(for tab: WorkspaceTab) async {
+        guard let connectionId = tab.connectionId, let table = tab.table, !tab.isCountingRows else { return }
+        tab.isCountingRows = true
+        defer { tab.isCountingRows = false }
+        let stats = await getTableStats(connectionId: connectionId, database: tab.database ?? "", schema: tab.schema ?? "", table: table)
+        if let stats { tab.totalRows = stats.exactRows } else { statusMessage = "Counting rows failed" }
     }
 
     public func previewStagedMutations(for tab: WorkspaceTab) async {
@@ -1215,6 +1383,7 @@ public final class AppState {
             let res: MutationBatchResult = try await rpc.call(method: "table.applyMutations", params: batch)
             tab.showSQLPreviewSheet = false
             statusMessage = "Committed \(res.appliedCount) change(s) (\(res.affectedRows) row(s) affected)"
+            tab.totalRows = nil
             await reloadTableData(for: tab)
         } catch {
             tab.errorMessage = error.localizedDescription
@@ -1235,8 +1404,12 @@ public final class AppState {
         for draft in tab.stagedInserts {
             var values: [String: JSONValue] = [:]
             for (colName, rawStr) in draft where !rawStr.trimmingCharacters(in: .whitespaces).isEmpty {
+                let type = result.columns.first { $0.name == colName }?.dataType.lowercased() ?? ""
                 if rawStr.uppercased() == "NULL" {
                     values[colName] = .null
+                } else if ["char", "text", "string", "clob"].contains(where: type.contains) {
+                    // Digits in a text column (phone numbers, postal codes) must keep their leading zeros.
+                    values[colName] = .string(rawStr)
                 } else if let i = Int64(rawStr) {
                     values[colName] = .int(i)
                 } else if let d = Double(rawStr) {
@@ -1448,6 +1621,7 @@ public final class AppState {
     }
 
     public func explainActiveStatement(in tab: WorkspaceTab) async {
+        guard !tab.isRunning else { return }
         guard let rpc, let connId = tab.connectionId else {
             tab.errorMessage = "Select a connection first."
             return
@@ -1455,7 +1629,7 @@ public final class AppState {
         if !connectedIDs.contains(connId), let cfg = connection(for: connId) {
             await connect(cfg)
         }
-        let base = tab.sqlText.trimmingCharacters(in: .whitespacesAndNewlines)
+        let base = tab.statementToRun.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !base.isEmpty else { return }
 
         tab.isRunning = true
@@ -1533,25 +1707,6 @@ public final class AppState {
                 statusMessage = "Formatted SQL"
             }
         }
-    }
-
-    public func toggleComment(in tab: WorkspaceTab) {
-        let lines = tab.sqlText.components(separatedBy: "\n")
-        let allCommented = lines.allSatisfy { $0.trimmingCharacters(in: .whitespaces).hasPrefix("--") || $0.trimmingCharacters(in: .whitespaces).isEmpty }
-        let updated = lines.map { line -> String in
-            if allCommented {
-                if let range = line.range(of: "-- ") {
-                    return line.replacingCharacters(in: range, with: "")
-                }
-                if let range = line.range(of: "--") {
-                    return line.replacingCharacters(in: range, with: "")
-                }
-                return line
-            }
-            return line.isEmpty ? line : "-- " + line
-        }
-        tab.sqlText = updated.joined(separator: "\n")
-        tab.isModified = true
     }
 
     public func refreshHistory() async {

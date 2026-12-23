@@ -43,9 +43,9 @@ public struct RedisBrowserView: View {
                 }
                 .padding(.horizontal, 10)
                 .frame(height: 28)
-                .glassEffect(.regular, in: .capsule)
+                .flatSurface()
 
-                GlassEffectContainer(spacing: 6) {
+                Group {
                     HStack(spacing: 6) {
                         Button {
                             consoleMode.toggle()
@@ -57,7 +57,7 @@ public struct RedisBrowserView: View {
                                 .frame(height: 28)
                         }
                         .buttonStyle(.plain)
-                        .glassEffect(.regular.tint(consoleMode ? TawonTheme.accentBlue.opacity(0.25) : Color.clear).interactive(), in: .capsule)
+                        .flatSurface(consoleMode ? TawonTheme.accentBlue.opacity(0.25) : Color.clear)
 
                         Button {
                             pubSubMode.toggle()
@@ -72,7 +72,7 @@ public struct RedisBrowserView: View {
                                 .frame(height: 28)
                         }
                         .buttonStyle(.plain)
-                        .glassEffect(.regular.tint(pubSubMode ? TawonTheme.explainCyan.opacity(0.25) : Color.clear).interactive(), in: .capsule)
+                        .flatSurface(pubSubMode ? TawonTheme.explainCyan.opacity(0.25) : Color.clear)
 
                         Button {
                             Task { await scan() }
@@ -81,7 +81,7 @@ public struct RedisBrowserView: View {
                                 .frame(width: 28, height: 28)
                         }
                         .buttonStyle(.plain)
-                        .glassEffect(.regular.interactive(), in: .circle)
+                        .flatSurface()
 
                         Button {
                             showNewKeySheet = true
@@ -92,7 +92,7 @@ public struct RedisBrowserView: View {
                                 .frame(height: 28)
                         }
                         .buttonStyle(.plain)
-                        .glassEffect(.regular.tint(TawonTheme.runGreen.opacity(0.25)).interactive(), in: .capsule)
+                        .flatSurface(TawonTheme.runGreen.opacity(0.25))
                     }
                 }
             }
@@ -159,7 +159,7 @@ public struct RedisBrowserView: View {
                                         }
                                     }
                                 }
-                                .buttonStyle(.glass)
+                                .buttonStyle(.bordered)
                                 .controlSize(.small)
 
                                 Button("Delete", role: .destructive) {
@@ -172,7 +172,7 @@ public struct RedisBrowserView: View {
                                         }
                                     }
                                 }
-                                .buttonStyle(.glass)
+                                .buttonStyle(.bordered)
                                 .controlSize(.small)
                             }
                         }
@@ -193,7 +193,7 @@ public struct RedisBrowserView: View {
                                         }
                                     }
                                 }
-                                .buttonStyle(.glassProminent)
+                                .buttonStyle(.borderedProminent)
                             }
                         } else if let hash = d.hashVal {
                             List(hash.sorted(by: { $0.key < $1.key }), id: \.key) { k, v in
@@ -220,8 +220,8 @@ public struct RedisBrowserView: View {
                 .padding(14)
                 .frame(minWidth: 340)
             }
-            .background(TawonTheme.canvasBg, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(TawonTheme.cardStroke, lineWidth: 0.75))
+            .background(TawonTheme.canvasBg, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).strokeBorder(TawonTheme.cardStroke, lineWidth: 0.75))
             }
         }
         .task { await scan() }
@@ -236,7 +236,7 @@ public struct RedisBrowserView: View {
                 .formStyle(.grouped)
                 HStack {
                     Spacer()
-                    Button("Cancel") { showNewKeySheet = false }.buttonStyle(.glass)
+                    Button("Cancel") { showNewKeySheet = false }.buttonStyle(.bordered)
                     Button("Create") {
                         Task {
                             if let cid = tab.connectionId, !newKeyName.isEmpty {
@@ -248,7 +248,7 @@ public struct RedisBrowserView: View {
                             }
                         }
                     }
-                    .buttonStyle(.glassProminent)
+                    .buttonStyle(.borderedProminent)
                 }
             }
             .padding(16)
@@ -307,7 +307,7 @@ public struct RedisBrowserView: View {
                             Label("Listen (2s)", systemImage: "ear")
                         }
                     }
-                    .buttonStyle(.glass)
+                    .buttonStyle(.bordered)
                     .disabled(isPollingPubSub || pubSubChannelInput.trimmingCharacters(in: .whitespaces).isEmpty)
 
                     Spacer()
@@ -315,7 +315,7 @@ public struct RedisBrowserView: View {
                     Button("Publish") {
                         Task { await publishMessage() }
                     }
-                    .buttonStyle(.glassProminent)
+                    .buttonStyle(.borderedProminent)
                     .disabled(pubSubChannelInput.trimmingCharacters(in: .whitespaces).isEmpty)
                 }
             }
@@ -365,8 +365,8 @@ public struct RedisBrowserView: View {
             }
             .frame(minWidth: 340)
         }
-        .background(TawonTheme.canvasBg, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(TawonTheme.cardStroke, lineWidth: 0.75))
+        .background(TawonTheme.canvasBg, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).strokeBorder(TawonTheme.cardStroke, lineWidth: 0.75))
     }
 
     private func refreshPubSubChannels() async {
@@ -416,7 +416,7 @@ public struct RedisBrowserView: View {
                         consoleCommand = quick
                         Task { await runConsoleCommand() }
                     }
-                    .buttonStyle(.glass)
+                    .buttonStyle(.bordered)
                     .controlSize(.mini)
                 }
                 Spacer()
@@ -479,7 +479,7 @@ public struct RedisBrowserView: View {
                 Button("Run") {
                     Task { await runConsoleCommand() }
                 }
-                .buttonStyle(.glassProminent)
+                .buttonStyle(.borderedProminent)
                 .controlSize(.small)
                 .disabled(consoleCommand.trimmingCharacters(in: .whitespaces).isEmpty)
             }
@@ -487,8 +487,8 @@ public struct RedisBrowserView: View {
             .padding(.vertical, 8)
             .background(.bar)
         }
-        .background(TawonTheme.canvasBg, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(TawonTheme.cardStroke, lineWidth: 0.75))
+        .background(TawonTheme.canvasBg, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).strokeBorder(TawonTheme.cardStroke, lineWidth: 0.75))
     }
 
     private func runConsoleCommand() async {

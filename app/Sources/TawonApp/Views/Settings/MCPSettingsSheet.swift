@@ -43,7 +43,7 @@ public struct MCPSettingsSheet: View {
                 }
                 Spacer()
                 Button("Done") { dismiss() }
-                    .buttonStyle(.glass)
+                    .buttonStyle(.bordered)
                     .keyboardShortcut(.cancelAction)
             }
 
@@ -60,7 +60,7 @@ public struct MCPSettingsSheet: View {
                 .textSelection(.enabled)
                 .padding(12)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 10))
+                .background(TawonTheme.muted.opacity(0.4), in: RoundedRectangle(cornerRadius: 10))
 
             HStack {
                 Button {
@@ -70,7 +70,7 @@ public struct MCPSettingsSheet: View {
                 } label: {
                     Label(copied ? "Copied!" : "Copy MCP JSON", systemImage: copied ? "checkmark" : "doc.on.doc")
                 }
-                .buttonStyle(.glassProminent)
+                .buttonStyle(.borderedProminent)
 
                 Spacer()
             }
@@ -89,7 +89,7 @@ public struct MCPSettingsSheet: View {
             .textSelection(.enabled)
             .padding(10)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 10))
+            .background(TawonTheme.muted.opacity(0.4), in: RoundedRectangle(cornerRadius: 10))
         }
         .padding(18)
         .frame(width: 580)
